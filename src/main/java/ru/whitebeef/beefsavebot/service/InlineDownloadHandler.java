@@ -4,6 +4,7 @@ import java.io.File;
 import java.nio.file.Files;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -36,6 +37,7 @@ import ru.whitebeef.beefsavebot.dto.DownloadOptions;
 import ru.whitebeef.beefsavebot.dto.UserInfoDto;
 import ru.whitebeef.beefsavebot.entity.RequestLog;
 import ru.whitebeef.beefsavebot.entity.UserInfo;
+import ru.whitebeef.beefsavebot.model.MusicProvider;
 import ru.whitebeef.beefsavebot.model.OutputFormat;
 import ru.whitebeef.beefsavebot.model.Quality;
 import ru.whitebeef.beefsavebot.model.RequestType;
@@ -44,14 +46,18 @@ import ru.whitebeef.beefsavebot.service.cache.MediaCacheService;
 import ru.whitebeef.beefsavebot.service.download.MediaType;
 import ru.whitebeef.beefsavebot.service.download.VideoDownloadService;
 import ru.whitebeef.beefsavebot.service.download.YtDlpClient;
+import ru.whitebeef.beefsavebot.service.media.CropRange;
 import ru.whitebeef.beefsavebot.service.media.LinkRequest;
 import ru.whitebeef.beefsavebot.service.media.MediaProcessingService;
 import ru.whitebeef.beefsavebot.service.media.MediaSender;
 import ru.whitebeef.beefsavebot.service.media.UserFacingException;
+import ru.whitebeef.beefsavebot.service.music.MusicSearchService;
+import ru.whitebeef.beefsavebot.service.music.TrackResult;
 
 /**
- * Инлайн-режим: в любом чате пишем {@code @бот ссылка [начало конец]}, выбираем подсказку — в
- * чат уходит текстовая заглушка «Скачиваю…», которую бот потом заменяет на видео.
+ * Инлайн-режим: в любом чате пишем {@code @бот ссылка [начало конец]} или {@code @бот название
+ * трека}, выбираем подсказку — в чат уходит текстовая заглушка «Скачиваю…», которую бот потом
+ * заменяет на видео или аудио.
  * <p>
  * Заглушка именно текстовая: видео-результат на телефонах сначала открывается в превью, и
  * отправлять приходится двумя нажатиями, а до замены в чате висит пустой чёрный ролик.
@@ -70,6 +76,8 @@ import ru.whitebeef.beefsavebot.service.media.UserFacingException;
 public class InlineDownloadHandler {
 
   public static final String CALLBACK_PREFIX = "inl:";
+  private static final String TRACK_RESULT_PREFIX = "t";
+  private static final int RESULT_TITLE_LIMIT = 80;
   private static final Duration PENDING_TTL = Duration.ofMinutes(15);
 
   private final BotConfiguration botConfig;
@@ -80,32 +88,30 @@ public class InlineDownloadHandler {
   private final RequestService requestService;
   private final MediaCacheService mediaCacheService;
   private final MediaSender mediaSender;
+  private final MusicSearchService musicSearchService;
 
   /**
    * Подсказки, выбранные пользователем, но ещё не скачанные: ключ — id результата.
    */
   private final Map<String, Pending> pending = new ConcurrentHashMap<>();
 
-  private record Pending(LinkRequest link, long userId, Instant createdAt) {
+  private record Pending(LinkRequest link, TrackResult track, long userId, Instant createdAt) {
 
+    private Pending(LinkRequest link, long userId, Instant createdAt) {
+      this(link, null, userId, createdAt);
+    }
+
+    private Pending(TrackResult track, long userId, Instant createdAt) {
+      this(null, track, userId, createdAt);
+    }
   }
 
   public void handleQuery(AbsSender bot, InlineQuery query) throws TelegramApiException {
     log.info("Инлайн-запрос от {}: {}", query.getFrom().getId(), query.getQuery());
-    LinkRequest link;
-    try {
-      link = LinkRequest.parse(query.getQuery());
-    } catch (UserFacingException e) {
-      answer(bot, query, List.of(), "⚠️ " + e.getMessage());
-      return;
-    }
-    if (link == null) {
+    String text = query.getQuery() == null ? "" : query.getQuery().trim();
+    if (text.isEmpty()) {
       // Пустой ответ без кнопки: ничто не мешает отправить набранный текст обычным сообщением
       answer(bot, query, List.of(), null);
-      return;
-    }
-    if (!videoDownloadService.canDownloadVideo(link.url())) {
-      answer(bot, query, List.of(), "Не умею скачивать с этого сайта");
       return;
     }
     UserInfo userInfo = userService.findByTelegramId(query.getFrom().getId()).orElse(null);
@@ -121,11 +127,32 @@ public class InlineDownloadHandler {
       return;
     }
 
+    LinkRequest link;
+    try {
+      link = LinkRequest.parse(text);
+    } catch (UserFacingException e) {
+      answer(bot, query, List.of(), "⚠️ " + e.getMessage());
+      return;
+    }
     removeExpired();
+    if (link != null) {
+      if (!videoDownloadService.canDownloadVideo(link.url())) {
+        answer(bot, query, List.of(), "Не умею скачивать с этого сайта");
+        return;
+      }
+      answerLink(bot, query, link);
+    } else {
+      answerTrackSearch(bot, query, userInfo, text);
+    }
+  }
+
+  private void answerLink(AbsSender bot, InlineQuery query, LinkRequest link)
+      throws TelegramApiException {
     String key = UUID.randomUUID().toString().replace("-", "").substring(0, 16);
     pending.put(key, new Pending(link, query.getFrom().getId(), Instant.now()));
-    String title = "📥 Скачать " + (link.crop() == null ? "видео" : "фрагмент " + link.crop());
-    // Кнопка обязательна: без клавиатуры Telegram не сообщает id инлайн-сообщения
+    boolean audio = videoDownloadService.getMediaType(link.url()) == MediaType.AUDIO;
+    String what = audio ? "трек" : link.crop() == null ? "видео" : "фрагмент " + link.crop();
+    String title = "📥 Скачать " + what;
     InlineQueryResultArticle result = InlineQueryResultArticle.builder()
         .id(key)
         .title(title)
@@ -134,35 +161,82 @@ public class InlineDownloadHandler {
             .messageText("⏳ Скачиваю…")
             .disableWebPagePreview(true)
             .build())
-        .replyMarkup(InlineKeyboardMarkup.builder()
-            .keyboardRow(List.of(InlineKeyboardButton.builder()
-                .text("⏳ Загрузка… (нажмите, если не началась)")
-                .callbackData(CALLBACK_PREFIX + key)
-                .build()))
-            .build())
+        .replyMarkup(downloadKeyboard(key))
         .build();
     answer(bot, query, List.of(result), null);
+  }
+
+  private void answerTrackSearch(AbsSender bot, InlineQuery query, UserInfo userInfo, String text)
+      throws TelegramApiException {
+    MusicProvider preferred = userInfo != null && userInfo.getMusicProvider() != null
+        ? userInfo.getMusicProvider() : MusicProvider.YANDEX;
+    List<TrackResult> tracks = musicSearchService.search(text, preferred).tracks();
+    if (tracks.isEmpty()) {
+      answer(bot, query, List.of(), "Ничего не нашлось по этому запросу");
+      return;
+    }
+    List<InlineQueryResult> results = new ArrayList<>();
+    for (TrackResult track : tracks) {
+      String trackKey = musicSearchService.rememberTrack(track);
+      String key = TRACK_RESULT_PREFIX + trackKey;
+      pending.put(key, new Pending(track, query.getFrom().getId(), Instant.now()));
+      results.add(InlineQueryResultArticle.builder()
+          .id(key)
+          .title(truncate(track.provider().getEmoji() + " " + track.display(),
+              RESULT_TITLE_LIMIT))
+          .description(track.provider().getTitle() + " • MP3")
+          .inputMessageContent(InputTextMessageContent.builder()
+              .messageText("⏳ Скачиваю " + track.display() + "…")
+              .disableWebPagePreview(true)
+              .build())
+          .replyMarkup(downloadKeyboard(key))
+          .build());
+    }
+    answer(bot, query, results, null);
+  }
+
+  private InlineKeyboardMarkup downloadKeyboard(String key) {
+    // Кнопка обязательна: без клавиатуры Telegram не сообщает id инлайн-сообщения
+    return InlineKeyboardMarkup.builder()
+        .keyboardRow(List.of(InlineKeyboardButton.builder()
+            .text("⏳ Загрузка… (нажмите, если не началась)")
+            .callbackData(CALLBACK_PREFIX + key)
+            .build()))
+        .build();
   }
 
   public void handleChosen(AbsSender bot, ChosenInlineQuery chosen) {
     if (chosen.getInlineMessageId() == null) {
       return;
     }
-    Pending request = pending.remove(chosen.getResultId());
+    Pending request = chosen.getResultId() == null ? null : pending.remove(chosen.getResultId());
     if (request == null) {
-      // Например, бот перезапустился между подсказкой и выбором — разбираем запрос заново
-      try {
-        LinkRequest link = LinkRequest.parse(chosen.getQuery());
-        if (link == null) {
-          return;
-        }
-        request = new Pending(link, chosen.getFrom().getId(), Instant.now());
-      } catch (UserFacingException e) {
-        editText(bot, chosen.getInlineMessageId(), "⚠️ " + e.getMessage());
-        return;
-      }
+      // Например, подсказка устарела или бот перезапустился между подсказкой и выбором
+      request = restorePending(bot, chosen);
     }
-    download(bot, chosen.getInlineMessageId(), chosen.getFrom(), request.link());
+    if (request != null) {
+      download(bot, chosen.getInlineMessageId(), chosen.getFrom(), request);
+    }
+  }
+
+  private Pending restorePending(AbsSender bot, ChosenInlineQuery chosen) {
+    String resultId = chosen.getResultId();
+    if (resultId != null && resultId.startsWith(TRACK_RESULT_PREFIX)) {
+      TrackResult track = musicSearchService.findTrack(
+          resultId.substring(TRACK_RESULT_PREFIX.length()));
+      if (track == null) {
+        editText(bot, chosen.getInlineMessageId(),
+            "⚠️ Результат поиска устарел — поищите ещё раз");
+      }
+      return track == null ? null : new Pending(track, chosen.getFrom().getId(), Instant.now());
+    }
+    try {
+      LinkRequest link = LinkRequest.parse(chosen.getQuery());
+      return link == null ? null : new Pending(link, chosen.getFrom().getId(), Instant.now());
+    } catch (UserFacingException e) {
+      editText(bot, chosen.getInlineMessageId(), "⚠️ " + e.getMessage());
+      return null;
+    }
   }
 
   /**
@@ -175,27 +249,38 @@ public class InlineDownloadHandler {
     answerCallback(bot, callbackQuery, request == null ? "Уже скачиваю или ссылка устарела"
         : own ? null : "Скачивание запускает тот, кто отправил ссылку");
     if (own && callbackQuery.getInlineMessageId() != null && pending.remove(key, request)) {
-      download(bot, callbackQuery.getInlineMessageId(), callbackQuery.getFrom(), request.link());
+      download(bot, callbackQuery.getInlineMessageId(), callbackQuery.getFrom(), request);
     }
   }
 
-  private void download(AbsSender bot, String inlineMessageId, User user, LinkRequest link) {
+  private void download(AbsSender bot, String inlineMessageId, User user, Pending request) {
+    LinkRequest link = request.link();
+    TrackResult track = request.track();
+    boolean isTrack = track != null;
     UserInfo userInfo = userService.updateOrCreate(UserInfoDto.builder()
         .telegramUserId(user.getId())
         .username(user.getUserName())
         .firstName(user.getFirstName())
         .lastName(user.getLastName())
         .build());
-    MediaType mediaType = videoDownloadService.getMediaType(link.url());
-    OutputFormat format = mediaType == MediaType.AUDIO ? OutputFormat.MP3
-        : userInfo.getOutputFormat();
+    boolean audioOnly = isTrack
+        || videoDownloadService.getMediaType(link.url()) == MediaType.AUDIO;
+    OutputFormat format = audioOnly ? OutputFormat.MP3 : userInfo.getOutputFormat();
     Quality quality = userInfo.getQuality();
-    RequestLog requestLog = requestService.saveRequest(userInfo,
-        link.crop() == null ? RequestType.DOWNLOAD : RequestType.CROP,
-        link.url() + (link.crop() == null ? "" : " " + link.crop().start().source() + " "
-            + link.crop().end().source()) + " [inline]", quality, format);
+    CropRange crop = link != null ? link.crop() : null;
+    RequestType requestType = isTrack ? RequestType.TRACK
+        : crop == null ? RequestType.DOWNLOAD : RequestType.CROP;
+    String requestText = isTrack
+        ? track.provider().getTitle() + ": " + track.display() + " [inline]"
+        : link.url() + (crop == null ? "" : " " + crop.start().source() + " "
+            + crop.end().source()) + " [inline]";
+    RequestLog requestLog = requestService.saveRequest(userInfo, requestType, requestText,
+        quality, format);
 
-    String cacheKey = MediaCacheService.key(link.url(), format, quality, link.crop());
+    String cacheKey = isTrack
+        ? MediaCacheService.key(track.provider() + ":" + track.id(), OutputFormat.MP3, quality,
+            null)
+        : MediaCacheService.key(link.url(), format, quality, crop);
     Optional<CachedMedia> cached = mediaCacheService.find(cacheKey);
     if (cached.isPresent()) {
       try {
@@ -215,9 +300,13 @@ public class InlineDownloadHandler {
     File source = null;
     File result = null;
     try {
-      source = videoDownloadService.downloadVideo(link.url(),
-          DownloadOptions.of(quality, format, link.crop() != null, downloadConfiguration));
-      result = mediaProcessingService.process(source, format, quality, link.crop());
+      if (isTrack) {
+        source = musicSearchService.download(track, quality);
+      } else {
+        source = videoDownloadService.downloadVideo(link.url(),
+            DownloadOptions.of(quality, format, crop != null, downloadConfiguration));
+      }
+      result = mediaProcessingService.process(source, format, quality, crop);
       long size = Files.size(result.toPath());
       if (size > MediaSender.TELEGRAM_UPLOAD_LIMIT) {
         sendPartsToPrivateChat(bot, inlineMessageId, user, result, format);
@@ -235,9 +324,10 @@ public class InlineDownloadHandler {
       requestService.markFailed(requestLog, e.getMessage());
       editText(bot, inlineMessageId, "⚠️ " + e.getMessage());
     } catch (Exception e) {
-      log.error("Ошибка инлайн-скачивания {}: {}", link.url(), e.getMessage(), e);
+      log.error("Ошибка инлайн-скачивания {}: {}", requestText, e.getMessage(), e);
       requestService.markFailed(requestLog, e.getClass().getSimpleName() + ": " + e.getMessage());
-      editText(bot, inlineMessageId, "⚠️ Не получилось скачать видео. Попробуйте ещё раз");
+      editText(bot, inlineMessageId, "⚠️ Не получилось скачать "
+          + (isTrack ? "трек" : "видео") + ". Попробуйте ещё раз");
     } finally {
       cleanup(result);
       if (source != result) {
@@ -252,16 +342,16 @@ public class InlineDownloadHandler {
    */
   private void sendPartsToPrivateChat(AbsSender bot, String inlineMessageId, User user,
       File file, OutputFormat format) throws Exception {
-    editText(bot, inlineMessageId, "⏳ Видео больше 50 МБ — режу на части и отправляю в личку "
+    editText(bot, inlineMessageId, "⏳ Файл больше 50 МБ — режу на части и отправляю в личку "
         + "с ботом…");
     try {
       mediaSender.send(bot, user.getId().toString(), null, file, format, false);
     } catch (TelegramApiException e) {
       log.warn("Не удалось отправить части в личку {}: {}", user.getId(), e.getMessage());
-      throw new UserFacingException("Видео больше 50 МБ, его можно прислать только частями в "
-          + "личку. Запустите бота (/start) в личных сообщениях и отправьте ссылку туда");
+      throw new UserFacingException("Файл больше 50 МБ, его можно прислать только частями в "
+          + "личку. Запустите бота (/start) в личных сообщениях и отправьте запрос туда");
     }
-    editText(bot, inlineMessageId, "📨 Видео больше 50 МБ — отправил его частями в личку с "
+    editText(bot, inlineMessageId, "📨 Файл больше 50 МБ — отправил его частями в личку с "
         + "ботом");
   }
 
@@ -327,6 +417,10 @@ public class InlineDownloadHandler {
     } catch (TelegramApiException e) {
       log.warn("Не удалось удалить служебное сообщение: {}", e.getMessage());
     }
+  }
+
+  private static String truncate(String text, int limit) {
+    return text.length() <= limit ? text : text.substring(0, limit - 1) + "…";
   }
 
   private void removeExpired() {
