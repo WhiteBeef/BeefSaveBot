@@ -170,6 +170,20 @@ class MediaProcessingServiceTest {
   }
 
   @Test
+  void mp3CarriesArtistAndTitleFromAudioSource() throws Exception {
+    File audio = tempDir.resolve("channel-audio.m4a").toFile();
+    run(List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i",
+        source.getAbsolutePath(), "-vn", "-c:a", "aac", "-metadata", "artist=Cool Channel",
+        "-metadata", "title=Song Title", audio.getAbsolutePath()));
+
+    File result = service.process(audio, OutputFormat.MP3, Quality.LOW, null);
+
+    JsonNode tags = probe(result).path("format").path("tags");
+    assertEquals("Cool Channel", tags.path("artist").asText());
+    assertEquals("Song Title", tags.path("title").asText());
+  }
+
+  @Test
   void convertsToWebm() throws Exception {
     File result = service.process(source, OutputFormat.WEBM, Quality.MEDIUM, null);
     JsonNode probe = probe(result);

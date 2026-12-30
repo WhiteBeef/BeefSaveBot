@@ -1,6 +1,8 @@
 package ru.whitebeef.beefsavebot.service.download;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -15,9 +17,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.ArgumentCaptor;
 import ru.whitebeef.beefsavebot.configuration.DownloadConfiguration;
 import ru.whitebeef.beefsavebot.dto.DownloadOptions;
 import ru.whitebeef.beefsavebot.model.Quality;
@@ -112,6 +116,28 @@ class YoutubeDownloadServiceTest {
   void audioOnlyDownloadsOriginalTrack() throws Exception {
     service.downloadVideo(URL, new DownloadOptions(Quality.HIGH, true, MAX_BYTES));
     verify(ytDlpClient).download(eq(URL), eq("140-1"), isNull(), anyList(), anyString());
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void audioOnlyEmbedsChannelAsArtist() throws Exception {
+    ArgumentCaptor<List<String>> argsCaptor = ArgumentCaptor.forClass((Class) List.class);
+    service.downloadVideo(URL, new DownloadOptions(Quality.HIGH, true, MAX_BYTES));
+    verify(ytDlpClient).download(eq(URL), anyString(), isNull(), argsCaptor.capture(), anyString());
+    List<String> args = argsCaptor.getValue();
+    assertTrue(args.contains("--embed-metadata"), String.join(" ", args));
+    int parseIdx = args.indexOf("--parse-metadata");
+    assertEquals("%(channel,uploader)s:(?P<meta_artist>.+)", args.get(parseIdx + 1));
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void videoDownloadDoesNotEmbedAudioTags() throws Exception {
+    ArgumentCaptor<List<String>> argsCaptor = ArgumentCaptor.forClass((Class) List.class);
+    service.downloadVideo(URL, new DownloadOptions(Quality.HIGH, false, MAX_BYTES));
+    verify(ytDlpClient).download(eq(URL), anyString(), anyString(), argsCaptor.capture(),
+        anyString());
+    assertFalse(argsCaptor.getValue().contains("--embed-metadata"));
   }
 
   @Test

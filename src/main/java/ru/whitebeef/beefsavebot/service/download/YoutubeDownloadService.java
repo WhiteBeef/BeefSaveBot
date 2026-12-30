@@ -72,6 +72,15 @@ public class YoutubeDownloadService extends AbstractYtDlpDownloadService {
     return !multiTrack;
   }
 
+  /**
+   * В тег artist MP3 пишем название канала (channel, иначе uploader), а не artist/artists трека.
+   */
+  @Override
+  protected List<String> audioOnlyDownloadArgs() {
+    return List.of("--embed-metadata", "--parse-metadata",
+        "%(channel,uploader)s:(?P<meta_artist>.+)");
+  }
+
   private boolean isOriginalAudio(JsonNode format) {
     return format.path("language_preference").asInt(-1) >= ORIGINAL_LANGUAGE_PREFERENCE
         || format.path("format_note").asText("").toLowerCase(Locale.ROOT).contains("original");

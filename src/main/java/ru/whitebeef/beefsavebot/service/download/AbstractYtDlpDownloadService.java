@@ -94,6 +94,9 @@ public abstract class AbstractYtDlpDownloadService implements DownloadService {
         log.info("Попытка скачать формат {} ({}p)", candidate.formatSpec(), candidate.dimension());
         List<String> args = new ArrayList<>(baseArgs);
         args.addAll(candidate.extraArgs());
+        if (options.audioOnly()) {
+          args.addAll(audioOnlyDownloadArgs());
+        }
         File file = ytDlpClient.download(url, candidate.formatSpec(),
             audioOnlyDownload ? null : "mp4", args, fileNameBase);
         if (file == null) {
@@ -236,6 +239,13 @@ public abstract class AbstractYtDlpDownloadService implements DownloadService {
   }
 
   protected List<String> extraArgs() {
+    return List.of();
+  }
+
+  /**
+   * Дополнительные аргументы yt-dlp при скачивании только звука (перед последующей конвертацией в MP3).
+   */
+  protected List<String> audioOnlyDownloadArgs() {
     return List.of();
   }
 

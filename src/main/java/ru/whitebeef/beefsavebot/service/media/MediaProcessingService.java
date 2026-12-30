@@ -138,9 +138,11 @@ public class MediaProcessingService {
         args.addAll(List.of("-map", "0:a:0", "-vn",
             "-c:a", "libmp3lame", "-b:a", audioBitrate(quality, durationSeconds) + "k",
             "-id3v2_version", "3"));
-        if (info.hasVideo()) {
-          // Из видео метаданные трека не переносятся, подписываем файл его названием
-          args.addAll(List.of("-metadata", "title=" + title));
+        // Из видео метаданные трека не переносятся, подписываем файл его названием
+        String mp3Title = info.hasVideo() || info.titleTag() == null ? title : info.titleTag();
+        args.addAll(List.of("-metadata", "title=" + mp3Title));
+        if (info.artistTag() != null) {
+          args.addAll(List.of("-metadata", "artist=" + info.artistTag()));
         }
       }
     }
@@ -374,8 +376,10 @@ public class MediaProcessingService {
       }
     }
     double duration = root.path("format").path("duration").asDouble(-1);
+    JsonNode formatTags = root.path("format").path("tags");
     return new MediaInfo(hasVideo, hasAudio, fps, duration > 0 ? duration : null, videoCodec,
-        pixFmt, audioCodec, width, height);
+        pixFmt, audioCodec, width, height, textOrNull(formatTags, "artist"),
+        textOrNull(formatTags, "title"));
   }
 
   /**
@@ -447,7 +451,7 @@ public class MediaProcessingService {
 
   private record MediaInfo(boolean hasVideo, boolean hasAudio, Double fps, Double duration,
                            String videoCodec, String pixFmt, String audioCodec, Integer width,
-                           Integer height) {
+                           Integer height, String artistTag, String titleTag) {
 
   }
 }
