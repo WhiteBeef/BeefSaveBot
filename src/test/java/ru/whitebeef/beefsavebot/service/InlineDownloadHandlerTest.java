@@ -85,6 +85,7 @@ class InlineDownloadHandlerTest {
         new MediaSender(mediaProcessingService), musicSearchService);
     when(mediaProcessingService.readAudioTags(any()))
         .thenReturn(new MediaProcessingService.AudioTags("Artist", "Song"));
+    when(mediaProcessingService.extractCoverThumbnail(any())).thenReturn(Optional.empty());
 
     UserInfo userInfo = UserInfo.builder().telegramUserId(42L).build();
     when(userService.findByTelegramId(42L)).thenReturn(Optional.of(userInfo));

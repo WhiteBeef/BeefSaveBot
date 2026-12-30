@@ -251,6 +251,32 @@ class MediaProcessingServiceTest {
   }
 
   @Test
+  void extractsTelegramSizedCoverThumbnail() throws Exception {
+    Path dir = Files.createDirectory(tempDir.resolve("thumb_extract"));
+    File mp3 = service.process(source, OutputFormat.MP3, Quality.HIGH, null).getAbsoluteFile();
+    File audio = dir.resolve("Ready.mp3").toFile();
+    Files.copy(mp3.toPath(), audio.toPath());
+    assertEquals(java.util.Optional.empty(), service.extractCoverThumbnail(audio));
+
+    File cover = dir.resolve("cover-src.png").toFile();
+    run(List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
+        "-i", "color=c=red:s=900x900", "-frames:v", "1", cover.getAbsolutePath()));
+    File withCover = dir.resolve("Covered.mp3").toFile();
+    run(List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", audio.getAbsolutePath(),
+        "-i", cover.getAbsolutePath(), "-map", "0:a:0", "-map", "1:v:0", "-c", "copy",
+        "-disposition:v:0", "attached_pic", withCover.getAbsolutePath()));
+
+    java.util.Optional<File> thumb = service.extractCoverThumbnail(withCover);
+
+    assertTrue(thumb.isPresent());
+    assertTrue(thumb.get().length() <= 200 * 1024);
+    JsonNode stream = probe(thumb.get()).path("streams").get(0);
+    assertEquals(320, stream.path("width").asInt());
+    assertEquals(320, stream.path("height").asInt());
+    Files.deleteIfExists(thumb.get().toPath());
+  }
+
+  @Test
   void convertsToWebm() throws Exception {
     File result = service.process(source, OutputFormat.WEBM, Quality.MEDIUM, null);
     JsonNode probe = probe(result);

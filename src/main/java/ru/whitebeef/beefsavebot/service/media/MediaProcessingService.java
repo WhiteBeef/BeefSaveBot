@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -260,6 +261,38 @@ public class MediaProcessingService {
 
   public record VideoInfo(int width, int height, Integer durationSeconds) {
 
+  }
+
+  /**
+   * Миниатюра для поля {@code thumbnail} в Telegram (JPEG, до 320×320 и 200 КБ), извлечённая из
+   * обложки MP3. Пусто, если обложки нет или извлечь не удалось. Временный файл удаляет вызывающий.
+   */
+  public Optional<File> extractCoverThumbnail(File mp3) {
+    try {
+      if (!probe(mp3).hasCover()) {
+        return Optional.empty();
+      }
+      Path target = Files.createTempFile("audio_thumb_", ".jpg");
+      List<String> command = List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+          "-i", mp3.getAbsolutePath(), "-map", "0:v:0", "-frames:v", "1",
+          "-vf", "scale=320:320:force_original_aspect_ratio=decrease",
+          "-c:v", "mjpeg", "-q:v", "5", target.toString());
+      Process process = new ProcessBuilder(command).inheritIO().start();
+      if (!process.waitFor(30, TimeUnit.SECONDS) || process.exitValue() != 0
+          || !Files.exists(target) || Files.size(target) == 0
+          || Files.size(target) > 200 * 1024) {
+        process.destroyForcibly();
+        Files.deleteIfExists(target);
+        return Optional.empty();
+      }
+      return Optional.of(target.toFile());
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return Optional.empty();
+    } catch (IOException e) {
+      log.debug("Не удалось извлечь миниатюру обложки из {}: {}", mp3.getName(), e.getMessage());
+      return Optional.empty();
+    }
   }
 
   /**

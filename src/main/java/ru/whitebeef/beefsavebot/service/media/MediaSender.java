@@ -39,43 +39,54 @@ public class MediaSender {
   public List<Message> send(AbsSender bot, String chatId, Integer replyTo, File file,
       OutputFormat format, boolean silent)
       throws TelegramApiException, IOException, InterruptedException {
-    long size = Files.size(file.toPath());
-    log.info("Размер файла: {} bytes", size);
-    if (size <= TELEGRAM_UPLOAD_LIMIT) {
-      return List.of(sendOne(bot, chatId, replyTo, file, format, null, null, silent));
-    }
-    // Исполнитель и название берём у целого файла: у частей тегов может не быть
-    MediaProcessingService.AudioTags tags = format == OutputFormat.MP3
-        ? mediaProcessingService.readAudioTags(file) : null;
-    List<File> parts = mediaProcessingService.splitIntoParts(file, format, TELEGRAM_UPLOAD_LIMIT);
+    // Telegram показывает картинку в пузыре аудио из поля thumbnail, а не только из ID3-тегов
+    File thumbnail = format == OutputFormat.MP3
+        ? mediaProcessingService.extractCoverThumbnail(file).orElse(null) : null;
     try {
-      List<Message> sent = new ArrayList<>();
-      for (int i = 0; i < parts.size(); i++) {
-        String caption = "Часть " + (i + 1) + "/" + parts.size();
-        MediaProcessingService.AudioTags partTags = tags == null ? null
-            : new MediaProcessingService.AudioTags(tags.performer(),
-                tags.title() + " (" + caption.toLowerCase() + ")");
-        sent.add(sendOne(bot, chatId, replyTo, parts.get(i), format, caption, partTags,
-            silent));
+      long size = Files.size(file.toPath());
+      log.info("Размер файла: {} bytes", size);
+      if (size <= TELEGRAM_UPLOAD_LIMIT) {
+        return List.of(sendOne(bot, chatId, replyTo, file, format, null, null, thumbnail, silent));
       }
-      return sent;
+      // Исполнитель и название берём у целого файла: у частей тегов может не быть
+      MediaProcessingService.AudioTags tags = format == OutputFormat.MP3
+          ? mediaProcessingService.readAudioTags(file) : null;
+      List<File> parts = mediaProcessingService.splitIntoParts(file, format,
+          TELEGRAM_UPLOAD_LIMIT);
+      try {
+        List<Message> sent = new ArrayList<>();
+        for (int i = 0; i < parts.size(); i++) {
+          String caption = "Часть " + (i + 1) + "/" + parts.size();
+          MediaProcessingService.AudioTags partTags = tags == null ? null
+              : new MediaProcessingService.AudioTags(tags.performer(),
+                  tags.title() + " (" + caption.toLowerCase() + ")");
+          sent.add(sendOne(bot, chatId, replyTo, parts.get(i), format, caption, partTags,
+              thumbnail, silent));
+        }
+        return sent;
+      } finally {
+        YtDlpClient.deleteDirectory(parts.get(0).getParentFile().toPath());
+      }
     } finally {
-      YtDlpClient.deleteDirectory(parts.get(0).getParentFile().toPath());
+      if (thumbnail != null && !thumbnail.delete()) {
+        log.debug("Не удалось удалить временную миниатюру {}", thumbnail.getName());
+      }
     }
   }
 
   private Message sendOne(AbsSender bot, String chatId, Integer replyTo, File file,
-      OutputFormat format, String caption, MediaProcessingService.AudioTags tags, boolean silent)
-      throws TelegramApiException {
+      OutputFormat format, String caption, MediaProcessingService.AudioTags tags,
+      File thumbnail, boolean silent) throws TelegramApiException {
     InputFile inputFile = new InputFile(file);
     return switch (format) {
       case MP3 -> {
-        // Передаём исполнителя и название явно: так Telegram покажет их даже при кривых тегах
+        // Передаём исполнителя, название и обложку явно: так Telegram покажет их даже при кривых тегах
         MediaProcessingService.AudioTags audioTags = tags != null ? tags
             : mediaProcessingService.readAudioTags(file);
         yield bot.execute(SendAudio.builder()
             .chatId(chatId)
             .audio(inputFile)
+            .thumbnail(thumbnail != null ? new InputFile(thumbnail) : null)
             .performer(audioTags.performer())
             .title(audioTags.title())
             .caption(caption)
