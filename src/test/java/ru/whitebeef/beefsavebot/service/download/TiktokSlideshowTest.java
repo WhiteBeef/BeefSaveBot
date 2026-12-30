@@ -108,7 +108,7 @@ class TiktokSlideshowTest {
     when(builder.build(anyList(), any(), any(), any(), anyString())).thenReturn(video);
 
     TiktokDownloadService service = new TiktokDownloadService(new DownloadConfiguration(), ytDlp,
-        fetcher, builder);
+        fetcher, builder, mock(CoverArtService.class));
     File result = service.downloadVideo("https://vt.tiktok.com/ZSbRvRstH/",
         new DownloadOptions(Quality.HIGH, false, 50L * 1024 * 1024));
 
@@ -137,7 +137,7 @@ class TiktokSlideshowTest {
         .thenReturn(tempDir.resolve("v.mp4").toFile());
 
     TiktokDownloadService service = new TiktokDownloadService(new DownloadConfiguration(), ytDlp,
-        fetcher, builder);
+        fetcher, builder, mock(CoverArtService.class));
     service.downloadVideo(url, new DownloadOptions(Quality.LOW, false, 50L * 1024 * 1024));
 
     verify(builder).build(anyList(), org.mockito.ArgumentMatchers.isNull(), eq(Quality.LOW),
@@ -153,7 +153,7 @@ class TiktokSlideshowTest {
     doAnswer(invocation -> Files.writeString(invocation.getArgument(1), "mp3"))
         .when(fetcher).download(anyString(), any());
     TiktokDownloadService service = new TiktokDownloadService(new DownloadConfiguration(),
-        mock(YtDlpClient.class), fetcher, mock(SlideshowBuilder.class));
+        mock(YtDlpClient.class), fetcher, mock(SlideshowBuilder.class), mock(CoverArtService.class));
 
     File result = service.downloadVideo(PHOTO_URL,
         new DownloadOptions(Quality.HIGH, true, 50L * 1024 * 1024));
@@ -193,7 +193,7 @@ class TiktokSlideshowTest {
         .when(fetcher).download(anyString(), any());
 
     TiktokDownloadService service = new TiktokDownloadService(new DownloadConfiguration(), ytDlp,
-        fetcher, mock(SlideshowBuilder.class));
+        fetcher, mock(SlideshowBuilder.class), mock(CoverArtService.class));
     File result = service.downloadVideo(url,
         new DownloadOptions(Quality.HIGH, false, 50L * 1024 * 1024));
 

@@ -39,8 +39,9 @@ public class InstagramDownloadService extends AbstractYtDlpDownloadService {
 
   public InstagramDownloadService(DownloadConfiguration downloadConfiguration,
       YtDlpClient ytDlpClient, InstagramDirectFetcher directFetcher,
-      InstagramPostFetcher postFetcher, SlideshowBuilder slideshowBuilder) {
-    super(downloadConfiguration, ytDlpClient);
+      InstagramPostFetcher postFetcher, SlideshowBuilder slideshowBuilder,
+      CoverArtService coverArtService) {
+    super(downloadConfiguration, ytDlpClient, coverArtService);
     this.directFetcher = directFetcher;
     this.postFetcher = postFetcher;
     this.slideshowBuilder = slideshowBuilder;

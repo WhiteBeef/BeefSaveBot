@@ -69,7 +69,8 @@ class YoutubeDownloadServiceTest {
     configuration.setMaxBytes(MAX_BYTES);
     configuration.setMaxHeight(1080);
     ytDlpClient = mock(YtDlpClient.class);
-    service = new YoutubeDownloadService(configuration, ytDlpClient);
+    service = new YoutubeDownloadService(configuration, ytDlpClient,
+        mock(CoverArtService.class));
 
     JsonNode metadata = new ObjectMapper().readTree(DUBBED_METADATA);
     when(ytDlpClient.fetchMetadata(anyString(), anyList())).thenReturn(metadata);

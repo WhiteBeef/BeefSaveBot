@@ -184,6 +184,73 @@ class MediaProcessingServiceTest {
   }
 
   @Test
+  void mp3FromAudioWithExternalCoverEmbedsItAndRemovesTempCover() throws Exception {
+    Path dir = Files.createDirectory(tempDir.resolve("ytdlp_test_cover"));
+    File audio = dir.resolve("Song.m4a").toFile();
+    run(List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i",
+        source.getAbsolutePath(), "-vn", "-c:a", "aac", audio.getAbsolutePath()));
+    File cover = dir.resolve("cover.jpg").toFile();
+    run(List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
+        "-i", "color=c=red:s=64x64", "-frames:v", "1", "-c:v", "mjpeg", cover.getAbsolutePath()));
+
+    File result = service.process(audio, OutputFormat.MP3, Quality.LOW, null);
+
+    assertCoverPresent(result);
+    assertEquals(false, cover.exists(), "внешний cover.jpg должен быть удалён после вшивания");
+  }
+
+  @Test
+  void uncroppedMp3WithoutConversionGetsExternalCoverWithoutReencoding() throws Exception {
+    Path dir = Files.createDirectory(tempDir.resolve("mp3_uncropped_cover"));
+    File mp3 = service.process(source, OutputFormat.MP3, Quality.HIGH, null);
+    File input = dir.resolve("Ready.mp3").toFile();
+    Files.copy(mp3.toPath(), input.toPath());
+    long originalAudioSize = input.length();
+    File cover = dir.resolve("cover.jpg").toFile();
+    run(List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
+        "-i", "color=c=blue:s=64x64", "-frames:v", "1", "-c:v", "mjpeg", cover.getAbsolutePath()));
+
+    File result = service.process(input, OutputFormat.MP3, Quality.HIGH, null);
+
+    assertCoverPresent(result);
+    assertEquals(false, cover.exists());
+    assertTrue(result.length() > originalAudioSize);
+  }
+
+  @Test
+  void croppedMp3KeepsEmbeddedCover() throws Exception {
+    File plainMp3 = service.process(source, OutputFormat.MP3, Quality.HIGH, null);
+    File withCover = tempDir.resolve("with-cover.mp3").toFile();
+    File cover = tempDir.resolve("cover-src.jpg").toFile();
+    run(List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
+        "-i", "color=c=red:s=64x64", "-frames:v", "1", "-c:v", "mjpeg", cover.getAbsolutePath()));
+    run(List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i",
+        plainMp3.getAbsolutePath(), "-i", cover.getAbsolutePath(), "-map", "0:a:0", "-map",
+        "1:v:0", "-c", "copy", "-disposition:v:0", "attached_pic", withCover.getAbsolutePath()));
+
+    File result = service.process(withCover, OutputFormat.MP3, Quality.LOW,
+        new CropRange(TimeCode.parse("0"), TimeCode.parse("2")));
+
+    assertCoverPresent(result);
+  }
+
+  private static void assertCoverPresent(File mp3) throws Exception {
+    JsonNode probe = probe(mp3);
+    boolean audio = false;
+    boolean cover = false;
+    for (JsonNode stream : probe.path("streams")) {
+      if ("audio".equals(stream.path("codec_type").asText())) {
+        audio = "mp3".equals(stream.path("codec_name").asText());
+      } else if ("video".equals(stream.path("codec_type").asText())) {
+        cover = "mjpeg".equals(stream.path("codec_name").asText())
+            && stream.path("disposition").path("attached_pic").asInt() == 1;
+      }
+    }
+    assertTrue(audio, "звук должен оставаться mp3");
+    assertTrue(cover, "в MP3 должна быть обложка attached_pic");
+  }
+
+  @Test
   void convertsToWebm() throws Exception {
     File result = service.process(source, OutputFormat.WEBM, Quality.MEDIUM, null);
     JsonNode probe = probe(result);

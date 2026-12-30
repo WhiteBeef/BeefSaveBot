@@ -49,7 +49,7 @@ class InstagramDownloadServiceTest {
     postFetcher = mock(InstagramPostFetcher.class);
     slideshowBuilder = mock(SlideshowBuilder.class);
     service = new InstagramDownloadService(configuration, ytDlpClient, directFetcher,
-        postFetcher, slideshowBuilder);
+        postFetcher, slideshowBuilder, mock(CoverArtService.class));
     File file = Files.createFile(tempDir.resolve("reel.mp4")).toFile();
     when(ytDlpClient.download(anyString(), anyString(), any(), anyList(), anyString()))
         .thenReturn(file);

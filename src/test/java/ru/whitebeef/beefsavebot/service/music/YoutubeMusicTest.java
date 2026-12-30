@@ -52,7 +52,7 @@ class YoutubeMusicTest {
         "https://music.youtube.com/watch?v=dQw4w9WgXcQ&si=abc&feature=share"));
     assertFalse(music.canDownloadVideo("https://www.youtube.com/watch?v=dQw4w9WgXcQ"));
     // Обычный YouTube не должен перехватывать ссылки YouTube Music
-    assertFalse(new YoutubeDownloadService(null, null)
+    assertFalse(new YoutubeDownloadService(null, null, null)
         .canDownloadVideo("https://music.youtube.com/watch?v=dQw4w9WgXcQ"));
   }
 }

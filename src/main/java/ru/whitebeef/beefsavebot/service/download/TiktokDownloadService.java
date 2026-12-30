@@ -30,8 +30,8 @@ public class TiktokDownloadService extends AbstractYtDlpDownloadService {
 
     public TiktokDownloadService(DownloadConfiguration downloadConfiguration,
             YtDlpClient ytDlpClient, TiktokSlideshowFetcher slideshowFetcher,
-            SlideshowBuilder slideshowBuilder) {
-        super(downloadConfiguration, ytDlpClient);
+            SlideshowBuilder slideshowBuilder, CoverArtService coverArtService) {
+        super(downloadConfiguration, ytDlpClient, coverArtService);
         this.slideshowFetcher = slideshowFetcher;
         this.slideshowBuilder = slideshowBuilder;
     }

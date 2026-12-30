@@ -22,6 +22,7 @@ public abstract class AbstractYtDlpDownloadService implements DownloadService {
 
   protected final DownloadConfiguration downloadConfiguration;
   protected final YtDlpClient ytDlpClient;
+  protected final CoverArtService coverArtService;
 
   @Override
   public File downloadVideo(String url, DownloadOptions options) {
@@ -103,6 +104,11 @@ public abstract class AbstractYtDlpDownloadService implements DownloadService {
           continue;
         }
         if (file.length() <= options.maxSourceBytes()) {
+          if (options.audioOnly()) {
+            // Оставляем cover.jpg рядом со звуком: MediaProcessingService вшивает его в MP3
+            coverArtService.downloadCover(CoverArtService.thumbnailUrls(root),
+                file.getParentFile().toPath());
+          }
           return file;
         }
         YtDlpClient.deleteDirectory(file.getParentFile().toPath());

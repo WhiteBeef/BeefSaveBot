@@ -2,9 +2,13 @@ package ru.whitebeef.beefsavebot.service.download;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.File;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -29,7 +33,7 @@ class YandexMusicTagsTest {
   void setUp() {
     assumeTrue(commandAvailable("ffmpeg"), "ffmpeg не установлен");
     DownloadConfiguration configuration = new DownloadConfiguration();
-    yandex = new YandexMusicDownloadService(configuration);
+    yandex = new YandexMusicDownloadService(configuration, new CoverArtService());
     media = new MediaProcessingService(configuration);
   }
 
@@ -47,6 +51,34 @@ class YandexMusicTagsTest {
     AudioTags tags = media.readAudioTags(file);
     assertEquals("Кино", tags.performer());
     assertEquals("Группа крови", tags.title());
+  }
+
+  @Test
+  void writesCoverAlongWithTags() throws Exception {
+    File file = mp3("Track.mp3", List.of());
+    File cover = tempDir.resolve("cover.jpg").toFile();
+    assertEquals(0, new ProcessBuilder("ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi",
+        "-i", "color=c=red:s=64x64", "-frames:v", "1", "-c:v", "mjpeg",
+        cover.getAbsolutePath()).inheritIO().start().waitFor());
+
+    yandex.writeId3Tags(file, new TrackMeta("Кино", "Группа крови", "Группа крови"), cover);
+
+    AudioTags tags = media.readAudioTags(file);
+    assertEquals("Кино", tags.performer());
+    assertEquals("Группа крови", tags.title());
+    Process probe = new ProcessBuilder("ffprobe", "-v", "error", "-print_format", "json",
+        "-show_streams", file.getAbsolutePath()).start();
+    String json = new String(probe.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    assertEquals(0, probe.waitFor());
+    boolean hasCover = false;
+    for (JsonNode stream : new ObjectMapper().readTree(json).path("streams")) {
+      if ("video".equals(stream.path("codec_type").asText())) {
+        assertEquals("mjpeg", stream.path("codec_name").asText());
+        assertEquals(1, stream.path("disposition").path("attached_pic").asInt());
+        hasCover = true;
+      }
+    }
+    assertTrue(hasCover, "в MP3 должна быть обложка attached_pic");
   }
 
   @Test

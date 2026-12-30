@@ -24,8 +24,8 @@ public class YoutubeDownloadService extends AbstractYtDlpDownloadService {
       .asMatchPredicate();
 
   public YoutubeDownloadService(DownloadConfiguration downloadConfiguration,
-      YtDlpClient ytDlpClient) {
-    super(downloadConfiguration, ytDlpClient);
+      YtDlpClient ytDlpClient, CoverArtService coverArtService) {
+    super(downloadConfiguration, ytDlpClient, coverArtService);
   }
 
   @Override

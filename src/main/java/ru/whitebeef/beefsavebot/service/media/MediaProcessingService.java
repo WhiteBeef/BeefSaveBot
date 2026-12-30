@@ -41,8 +41,19 @@ public class MediaProcessingService {
    */
   public File process(File input, OutputFormat format, Quality quality, CropRange crop)
       throws IOException, InterruptedException {
+    File externalCover = format == OutputFormat.MP3 ? externalCoverOf(input) : null;
     if (crop == null && extensionOf(input).equals(format.getExtension())) {
-      return format == OutputFormat.MP4 ? ensureIosCompatible(input, quality) : input;
+      if (format != OutputFormat.MP3) {
+        return format == OutputFormat.MP4 ? ensureIosCompatible(input, quality) : input;
+      }
+      if (externalCover != null) {
+        if (probe(input).hasCover()) {
+          deleteQuietly(externalCover);
+          return input;
+        }
+        return mp3WithExternalCover(input, externalCover);
+      }
+      return input;
     }
     MediaInfo info = probe(input);
     Double start = null;
@@ -82,15 +93,26 @@ public class MediaProcessingService {
     }
     command.add("-i");
     command.add(input.getAbsolutePath());
+    File coverForConversion = format == OutputFormat.MP3 && !info.hasCover()
+        ? externalCover : null;
+    if (coverForConversion != null) {
+      command.add("-i");
+      command.add(coverForConversion.getAbsolutePath());
+    }
     if (duration != null) {
       command.add("-t");
       command.add(formatNumber(duration));
     }
-    command.addAll(encoderArgs(format, quality, info, resultDuration, baseName));
+    command.addAll(encoderArgs(format, quality, info, resultDuration, baseName,
+        coverForConversion != null));
     command.add(output.getAbsolutePath());
 
     log.info("Запуск ffmpeg: {}", String.join(" ", command));
-    run(command, outputDir);
+    try {
+      run(command, outputDir);
+    } finally {
+      deleteQuietly(externalCover);
+    }
     if (!output.exists() || output.length() == 0) {
       YtDlpClient.deleteDirectory(outputDir);
       throw new RuntimeException("ffmpeg не создал выходной файл");
@@ -99,7 +121,7 @@ public class MediaProcessingService {
   }
 
   private List<String> encoderArgs(OutputFormat format, Quality quality, MediaInfo info,
-      double durationSeconds, String title) {
+      double durationSeconds, String title, boolean externalCover) {
     List<String> args = new ArrayList<>();
     switch (format) {
       case MP4 -> {
@@ -135,9 +157,16 @@ public class MediaProcessingService {
         if (!info.hasAudio()) {
           throw new UserFacingException("В этом видео нет звука");
         }
-        args.addAll(List.of("-map", "0:a:0", "-vn",
+        args.addAll(List.of("-map", "0:a:0",
             "-c:a", "libmp3lame", "-b:a", audioBitrate(quality, durationSeconds) + "k",
             "-id3v2_version", "3"));
+        if (externalCover) {
+          args.addAll(List.of("-map", "1:v:0", "-c:v:0", "copy", "-disposition:v:0", "attached_pic",
+              "-metadata:s:v", "title=Album cover", "-metadata:s:v", "comment=Cover (front)"));
+        } else if (info.hasCover()) {
+          // Исходник уже содержит обложку — переносим её без перекодирования
+          args.addAll(List.of("-map", "0:v:0", "-c:v:0", "copy", "-disposition:v:0", "attached_pic"));
+        }
         // Из видео метаданные трека не переносятся, подписываем файл его названием
         String mp3Title = info.hasVideo() || info.titleTag() == null ? title : info.titleTag();
         args.addAll(List.of("-metadata", "title=" + mp3Title));
@@ -346,6 +375,7 @@ public class MediaProcessingService {
     JsonNode root = mapper.readTree(json);
     boolean hasVideo = false;
     boolean hasAudio = false;
+    boolean hasCover = false;
     Double fps = null;
     String videoCodec = null;
     String pixFmt = null;
@@ -354,6 +384,9 @@ public class MediaProcessingService {
     Integer height = null;
     for (JsonNode stream : root.path("streams")) {
       String type = stream.path("codec_type").asText();
+      if ("video".equals(type) && stream.path("disposition").path("attached_pic").asInt(0) == 1) {
+        hasCover = true;
+      }
       if ("audio".equals(type) && !hasAudio) {
         hasAudio = true;
         audioCodec = stream.path("codec_name").asText(null);
@@ -377,8 +410,8 @@ public class MediaProcessingService {
     }
     double duration = root.path("format").path("duration").asDouble(-1);
     JsonNode formatTags = root.path("format").path("tags");
-    return new MediaInfo(hasVideo, hasAudio, fps, duration > 0 ? duration : null, videoCodec,
-        pixFmt, audioCodec, width, height, textOrNull(formatTags, "artist"),
+    return new MediaInfo(hasVideo, hasAudio, hasCover, fps, duration > 0 ? duration : null,
+        videoCodec, pixFmt, audioCodec, width, height, textOrNull(formatTags, "artist"),
         textOrNull(formatTags, "title"));
   }
 
@@ -424,6 +457,60 @@ public class MediaProcessingService {
     }
   }
 
+  /**
+   * Подсовывает внешнюю обложку в MP3, не трогая уже сжатый звук. Временный файл обложки удаляется
+   * в любом случае, чтобы папка исходника осталась пустой для общей очистки.
+   */
+  private File mp3WithExternalCover(File input, File coverFile) {
+    Path outputDir = null;
+    try {
+      outputDir = Files.createTempDirectory("media_");
+      File output = outputDir.resolve(baseNameOf(input) + ".mp3").toFile();
+      List<String> command = List.of("ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+          "-i", input.getAbsolutePath(), "-i", coverFile.getAbsolutePath(),
+          "-map", "0:a:0", "-map", "1:v:0", "-map_metadata", "0", "-c", "copy",
+          "-id3v2_version", "3", "-metadata:s:v", "title=Album cover",
+          "-metadata:s:v", "comment=Cover (front)", "-disposition:v:0", "attached_pic",
+          output.getAbsolutePath());
+      run(command, outputDir);
+      return output;
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      if (outputDir != null) {
+        YtDlpClient.deleteDirectory(outputDir);
+      }
+      return input;
+    } catch (IOException | RuntimeException e) {
+      if (outputDir != null) {
+        YtDlpClient.deleteDirectory(outputDir);
+      }
+      log.warn("Не удалось вшить внешнюю обложку в {}: {}", input.getName(), e.getMessage());
+      return input;
+    } finally {
+      deleteQuietly(coverFile);
+    }
+  }
+
+  private static File externalCoverOf(File input) {
+    File dir = input.getParentFile();
+    if (dir == null) {
+      return null;
+    }
+    File cover = new File(dir, "cover.jpg");
+    return cover.isFile() && cover.length() > 0 ? cover : null;
+  }
+
+  private static void deleteQuietly(File file) {
+    if (file != null) {
+      try {
+        Files.deleteIfExists(file.toPath());
+      } catch (IOException e) {
+        log.debug("Не удалось удалить временный файл обложки {}: {}", file.getName(),
+            e.getMessage());
+      }
+    }
+  }
+
   private static String extensionOf(File file) {
     String name = file.getName();
     int dot = name.lastIndexOf('.');
@@ -449,9 +536,9 @@ public class MediaProcessingService {
         : String.format("%d:%02d", minutes, secs);
   }
 
-  private record MediaInfo(boolean hasVideo, boolean hasAudio, Double fps, Double duration,
-                           String videoCodec, String pixFmt, String audioCodec, Integer width,
-                           Integer height, String artistTag, String titleTag) {
+  private record MediaInfo(boolean hasVideo, boolean hasAudio, boolean hasCover, Double fps,
+                           Double duration, String videoCodec, String pixFmt, String audioCodec,
+                           Integer width, Integer height, String artistTag, String titleTag) {
 
   }
 }

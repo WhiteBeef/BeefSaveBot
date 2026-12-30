@@ -13,14 +13,15 @@ import ru.whitebeef.beefsavebot.model.Quality;
 import ru.whitebeef.beefsavebot.service.media.UserFacingException;
 
 /**
- * Скачивает трек через yt-dlp сразу в MP3 с исполнителем и названием в тегах и в имени файла.
- * Используется для SoundCloud и YouTube Music.
+ * Скачивает трек через yt-dlp сразу в MP3 с исполнителем, названием и обложкой в тегах и в имени
+ * файла. Используется для SoundCloud и YouTube Music.
  */
 @Component
 @RequiredArgsConstructor
 public class YtDlpAudioDownloader {
 
   private final YtDlpClient ytDlpClient;
+  private final CoverArtService coverArtService;
 
   public File downloadMp3(String url, Quality quality, String serviceName) {
     try {
@@ -33,6 +34,7 @@ public class YtDlpAudioDownloader {
       if (file == null) {
         throw new UserFacingException("Не удалось скачать трек с " + serviceName);
       }
+      coverArtService.attachCover(file, CoverArtService.thumbnailUrls(metadata));
       return file;
     } catch (IOException | InterruptedException e) {
       throw new RuntimeException("Ошибка загрузки " + serviceName + ": " + e.getMessage(), e);

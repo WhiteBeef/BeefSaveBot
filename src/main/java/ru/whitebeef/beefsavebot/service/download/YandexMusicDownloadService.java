@@ -18,7 +18,9 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
@@ -44,8 +46,15 @@ public class YandexMusicDownloadService implements DownloadService {
       "<host>(?<host>[^<]+)</host>.*<path>(?<path>[^<]+)</path>.*<ts>(?<ts>[^<]+)</ts>.*<s>(?<s>[^<]+)</s>",
       Pattern.DOTALL);
   private static final String SIGN_SECRET = "XGRlBW9FXlekgbPrRHuSiA";
+  private static final List<String> COVER_SIZES = List.of("1000x1000", "600x600", "400x400");
+  private static final List<Pattern> OG_IMAGE_PATTERNS = List.of(
+      Pattern.compile("<meta[^>]+property=[\"']og:image[\"'][^>]+content=[\"']([^\"']+)",
+          Pattern.CASE_INSENSITIVE),
+      Pattern.compile("<meta[^>]+content=[\"']([^\"']+)[\"'][^>]+property=[\"']og:image[\"']",
+          Pattern.CASE_INSENSITIVE));
 
   private final DownloadConfiguration downloadConfiguration;
+  private final CoverArtService coverArtService;
   private final HttpClient httpClient = HttpClient.newBuilder()
       .connectTimeout(Duration.ofSeconds(10))
       .build();
@@ -143,7 +152,20 @@ public class YandexMusicDownloadService implements DownloadService {
         throw new RuntimeException("Трек превышает максимально допустимый размер или пуст");
       }
       if (meta != null) {
-        writeId3Tags(file, meta);
+        File cover = null;
+        try {
+          cover = coverArtService.downloadCover(meta.getCoverUrls(), tempDir).orElse(null);
+          writeId3Tags(file, meta, cover);
+        } finally {
+          if (cover != null) {
+            try {
+              Files.deleteIfExists(cover.toPath());
+            } catch (IOException e) {
+              log.debug("Не удалось удалить временную обложку {}: {}", cover.getName(),
+                  e.getMessage());
+            }
+          }
+        }
       }
       return file;
     } catch (Exception e) {
@@ -185,7 +207,7 @@ public class YandexMusicDownloadService implements DownloadService {
         return null;
       }
       String album = track.path("albums").path(0).path("title").asText(null);
-      return new TrackMeta(artists, title, album);
+      return new TrackMeta(artists, title, album, fetchCoverUrls(track, token));
     } catch (Exception e) {
       log.warn("Не удалось получить метаданные трека {}: {}", trackId, e.getMessage());
       return null;
@@ -193,14 +215,122 @@ public class YandexMusicDownloadService implements DownloadService {
   }
 
   /**
-   * Пишет теги через ffmpeg в ID3v2.3 (его понимают все плееры и Telegram) и дублирует в ID3v1.
+   * Обложки в порядке приоритета: альбома, трека, превью (og:image со страницы трека, если в API
+   * обложек нет). На каждый {@code coverUri} — варианты размеров от большего к меньшему.
    */
+  private List<String> fetchCoverUrls(JsonNode track, String token) {
+    Set<String> urls = new LinkedHashSet<>();
+    JsonNode albums = track.path("albums");
+    for (JsonNode album : albums) {
+      String coverUri = album.path("coverUri").asText("");
+      if (coverUri.isBlank() && album.path("id").asText(null) != null) {
+        coverUri = fetchAlbumCoverUri(album.path("id").asText(), token);
+      }
+      urls.addAll(coverUriVariants(coverUri));
+    }
+    urls.addAll(coverUriVariants(track.path("coverUri").asText("")));
+    urls.addAll(coverUriVariants(track.path("ogImage").asText("")));
+    for (JsonNode album : albums) {
+      urls.addAll(coverUriVariants(album.path("ogImage").asText("")));
+    }
+    if (urls.isEmpty()) {
+      urls.addAll(coverUriVariants(fetchPreviewImageUrl(track)));
+    }
+    return new ArrayList<>(urls);
+  }
+
+  public static List<String> coverUriVariants(String coverUri) {
+    if (coverUri == null || coverUri.isBlank()) {
+      return List.of();
+    }
+    List<String> variants = new ArrayList<>();
+    if (coverUri.contains("%%")) {
+      for (String size : COVER_SIZES) {
+        variants.add(normalizeYandexUrl(coverUri.replace("%%", size)));
+      }
+    } else {
+      variants.add(normalizeYandexUrl(coverUri));
+    }
+    return variants;
+  }
+
+  private static String normalizeYandexUrl(String url) {
+    String trimmed = url.trim();
+    if (trimmed.startsWith("//")) {
+      return "https:" + trimmed;
+    }
+    return trimmed.startsWith("http") ? trimmed : "https://" + trimmed;
+  }
+
+  private String fetchAlbumCoverUri(String albumId, String token) {
+    try {
+      HttpRequest request = HttpRequest.newBuilder(
+              URI.create("https://api.music.yandex.net/albums/" + albumId))
+          .header("Authorization", "OAuth " + token)
+          .timeout(Duration.ofSeconds(15))
+          .GET()
+          .build();
+      HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+      if (response.statusCode() == 200) {
+        return mapper.readTree(response.body()).path("result").path("coverUri").asText("");
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    } catch (IOException e) {
+      log.debug("Не удалось получить обложку альбома {}: {}", albumId, e.getMessage());
+    }
+    return null;
+  }
+
+  private String fetchPreviewImageUrl(JsonNode track) {
+    String albumId = track.path("albums").path(0).path("id").asText(null);
+    String url = albumId != null ? "https://music.yandex.ru/album/" + albumId + "/track/"
+        + track.path("id").asText() : "https://music.yandex.ru/track/" + track.path("id").asText();
+    try {
+      HttpRequest request = HttpRequest.newBuilder(URI.create(url))
+          .timeout(Duration.ofSeconds(15))
+          .GET()
+          .build();
+      HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+      if (response.statusCode() != 200) {
+        return null;
+      }
+      for (Pattern pattern : OG_IMAGE_PATTERNS) {
+        Matcher matcher = pattern.matcher(response.body());
+        if (matcher.find()) {
+          return matcher.group(1);
+        }
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    } catch (IOException e) {
+      log.debug("Не удалось получить превью обложки со страницы {}: {}", url, e.getMessage());
+    }
+    return null;
+  }
+
   public void writeId3Tags(File file, TrackMeta meta) {
+    writeId3Tags(file, meta, null);
+  }
+
+  /**
+   * Пишет теги через ffmpeg в ID3v2.3 (его понимают все плееры и Telegram) и дублирует в ID3v1.
+   * Если передана обложка, вшивает её в том же проходе как обложку альбома.
+   */
+  public void writeId3Tags(File file, TrackMeta meta, File cover) {
     File tagged = new File(file.getParentFile(), "tagged_" + file.getName());
     try {
       List<String> command = new ArrayList<>(List.of("ffmpeg", "-hide_banner", "-loglevel",
-          "error", "-y", "-i", file.getAbsolutePath(), "-map", "0:a", "-c", "copy",
-          "-map_metadata", "-1", "-id3v2_version", "3", "-write_id3v1", "1",
+          "error", "-y", "-i", file.getAbsolutePath()));
+      if (cover != null) {
+        command.addAll(List.of("-i", cover.getAbsolutePath()));
+      }
+      command.addAll(List.of("-map", "0:a", "-c", "copy"));
+      if (cover != null) {
+        command.addAll(List.of("-map", "1:v:0", "-disposition:v:0", "attached_pic",
+            "-metadata:s:v", "title=Album cover", "-metadata:s:v", "comment=Cover (front)"));
+      }
+      command.addAll(List.of("-map_metadata", "-1", "-id3v2_version", "3", "-write_id3v1", "1",
           "-metadata", "title=" + meta.getTitle()));
       if (meta.getArtist() != null && !meta.getArtist().isBlank()) {
         command.addAll(List.of("-metadata", "artist=" + meta.getArtist()));
