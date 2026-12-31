@@ -2,6 +2,7 @@ package ru.whitebeef.beefsavebot.service.download;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -24,6 +25,7 @@ import ru.whitebeef.beefsavebot.dto.DownloadOptions;
 import ru.whitebeef.beefsavebot.model.Quality;
 import ru.whitebeef.beefsavebot.service.download.TiktokSlideshowFetcher.Slideshow;
 import ru.whitebeef.beefsavebot.service.media.SlideshowBuilder;
+import ru.whitebeef.beefsavebot.service.media.UserFacingException;
 
 class TiktokSlideshowTest {
 
@@ -54,6 +56,42 @@ class TiktokSlideshowTest {
         slideshow.imageUrls());
     assertEquals("https://sf16.tiktokcdn.com/music.mp3", slideshow.musicUrl());
     assertEquals("mrs.luck_", slideshow.author());
+  }
+
+  @Test
+  void keepsFallbackUrlsAndPrefersLargestImage() throws Exception {
+    String html = """
+        <script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">
+        {"__DEFAULT_SCOPE__":{"webapp.video-detail":{"itemInfo":{"itemStruct":{
+          "imagePost":{"images":[{
+            "imageURL":{"width":1080,"height":1920,"urlList":["https://img/small.webp"]},
+            "displayImage":{"width":2048,"height":3640,
+              "urlList":["https://img/large.webp","https://img/large.jpeg"]}
+          }]}
+        }}}}}
+        </script>
+        """;
+
+    Slideshow slideshow = TiktokSlideshowFetcher.parsePage(html);
+
+    assertEquals(List.of("https://img/large.jpeg", "https://img/large.webp",
+        "https://img/small.webp"), slideshow.images().get(0).getUrls());
+  }
+
+  @Test
+  void incompleteImageDataIsRejected() throws Exception {
+    String html = """
+        <script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">
+        {"__DEFAULT_SCOPE__":{"webapp.video-detail":{"itemInfo":{"itemStruct":{
+          "imagePost":{"images":[
+            {"imageURL":{"urlList":["https://img/ok.jpeg"]}},
+            {"imageURL":{"urlList":[]}}
+          ]}
+        }}}}}
+        </script>
+        """;
+
+    assertNull(TiktokSlideshowFetcher.parsePage(html));
   }
 
   @Test
@@ -100,10 +138,12 @@ class TiktokSlideshowTest {
     YtDlpClient ytDlp = mock(YtDlpClient.class);
     when(fetcher.resolve("https://vt.tiktok.com/ZSbRvRstH/")).thenReturn(PHOTO_URL);
     when(fetcher.fetch(PHOTO_URL)).thenReturn(new Slideshow(
-        List.of("https://i/1.jpeg", "https://i/2.webp"), "https://m.mp3", "Моя подборка #fyp",
-        "u"));
+        List.of(new Photo(List.of("https://i/1.jpeg")), new Photo(List.of("https://i/2.webp"))),
+        "https://m.mp3", "Моя подборка #fyp", "u"));
     doAnswer(invocation -> Files.writeString(invocation.getArgument(1), "data"))
         .when(fetcher).download(anyString(), any());
+    doAnswer(invocation -> Files.writeString(invocation.getArgument(1), "data"))
+        .when(fetcher).downloadImage(anyList(), any());
     File video = tempDir.resolve("video.mp4").toFile();
     when(builder.build(anyList(), any(), any(), any(), anyString())).thenReturn(video);
 
@@ -129,7 +169,7 @@ class TiktokSlideshowTest {
     // Раскрыть ссылку не удалось (например, сеть), yt-dlp ссылку не поддерживает
     when(fetcher.resolve(url)).thenReturn(url);
     when(ytDlp.fetchMetadata(eq(url), anyList())).thenThrow(new UnsupportedUrlException());
-    when(fetcher.fetch(url)).thenReturn(new Slideshow(List.of("https://i/1.jpeg"), null, null,
+    when(fetcher.fetch(url)).thenReturn(new Slideshow(List.of(new Photo(List.of("https://i/1.jpeg"))), null, null,
         null));
     doAnswer(invocation -> Files.writeString(invocation.getArgument(1), "data"))
         .when(fetcher).download(anyString(), any());
@@ -145,10 +185,30 @@ class TiktokSlideshowTest {
   }
 
   @Test
+  void failedImageDoesNotProduceIncompleteSlideshow() throws Exception {
+    TiktokSlideshowFetcher fetcher = mock(TiktokSlideshowFetcher.class);
+    SlideshowBuilder builder = mock(SlideshowBuilder.class);
+    when(fetcher.resolve(PHOTO_URL)).thenReturn(PHOTO_URL);
+    when(fetcher.fetch(PHOTO_URL)).thenReturn(new Slideshow(
+        List.of(new Photo(List.of("https://i/1.jpeg")), new Photo(List.of("https://i/2.jpeg"))),
+        null, null, null));
+    org.mockito.Mockito.doThrow(new java.io.IOException("broken"))
+        .when(fetcher).downloadImage(anyList(), any());
+    TiktokDownloadService service = new TiktokDownloadService(new DownloadConfiguration(),
+        mock(YtDlpClient.class), fetcher, builder, mock(CoverArtService.class));
+
+    UserFacingException error = assertThrows(UserFacingException.class, () -> service.downloadVideo(
+        PHOTO_URL, new DownloadOptions(Quality.HIGH, false, 50L * 1024 * 1024)));
+
+    assertEquals("Не удалось скачать картинку 1 из 2. Попробуйте ещё раз", error.getMessage());
+    verify(builder, never()).build(anyList(), any(), any(), any(), anyString());
+  }
+
+  @Test
   void audioOnlyReturnsSlideshowMusic() throws Exception {
     TiktokSlideshowFetcher fetcher = mock(TiktokSlideshowFetcher.class);
     when(fetcher.resolve(PHOTO_URL)).thenReturn(PHOTO_URL);
-    when(fetcher.fetch(PHOTO_URL)).thenReturn(new Slideshow(List.of("https://i/1.jpeg"),
+    when(fetcher.fetch(PHOTO_URL)).thenReturn(new Slideshow(List.of(new Photo(List.of("https://i/1.jpeg"))),
         "https://m.mp3", "Песня", null));
     doAnswer(invocation -> Files.writeString(invocation.getArgument(1), "mp3"))
         .when(fetcher).download(anyString(), any());

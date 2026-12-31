@@ -160,14 +160,19 @@ public class InstagramDownloadService extends AbstractYtDlpDownloadService {
       }
 
       List<Path> images = new ArrayList<>();
-      List<String> urls = post.imageUrls();
-      for (int i = 0; i < urls.size() && i < SlideshowBuilder.MAX_SLIDES; i++) {
+      List<InstagramPostFetcher.Item> photos = post.imageItems();
+      for (int i = 0; i < photos.size() && i < SlideshowBuilder.MAX_SLIDES; i++) {
         Path image = dir.resolve(String.format("slide_%03d.jpg", i));
         try {
-          directFetcher.download(urls.get(i), image);
+          directFetcher.downloadImage(photos.get(i).urls(), image);
           images.add(image);
-        } catch (Exception e) {
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          throw e;
+        } catch (IOException e) {
           log.warn("Не удалось скачать картинку {}: {}", i + 1, e.getMessage());
+          throw new UserFacingException("Не удалось скачать картинку " + (i + 1) + " из "
+              + photos.size() + ". Попробуйте ещё раз");
         }
       }
       if (images.isEmpty()) {

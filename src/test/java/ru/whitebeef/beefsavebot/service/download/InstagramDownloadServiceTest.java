@@ -167,6 +167,8 @@ class InstagramDownloadServiceTest {
             "Artist")));
     doAnswer(invocation -> Files.writeString(invocation.getArgument(1), "data"))
         .when(directFetcher).download(anyString(), any());
+    doAnswer(invocation -> Files.writeString(invocation.getArgument(1), "data"))
+        .when(directFetcher).downloadImage(anyList(), any());
     File video = tempDir.resolve("Отпуск.mp4").toFile();
     when(slideshowBuilder.build(anyList(), any(), anyDouble(), any(), any(), any(), anyString()))
         .thenReturn(video);
@@ -197,10 +199,13 @@ class InstagramDownloadServiceTest {
     InstagramPostFetcher fetcher = new InstagramPostFetcher(new DownloadConfiguration());
     InstagramPostFetcher.Post post = fetcher.parse("""
         WARNING: something
-        {"title": "Hi", "username": "u", "items": [{"type": "image", "url": "https://i/1.jpg"},
+        {"title": "Hi", "username": "u", "items": [{"type": "image", "url": "https://i/1.jpg",
+         "urls": ["https://i/1.jpg", "https://i/1-small.jpg"]},
          {"type": "video", "url": "https://v/1.mp4"}], "music": {"url": "https://m/1.m4a",
          "start_ms": 5000, "duration_ms": null, "title": "Song", "artist": null}}""".replace("\n ", " "));
     assertEquals(List.of("https://i/1.jpg"), post.imageUrls());
+    assertEquals(List.of("https://i/1.jpg", "https://i/1-small.jpg"),
+        post.imageItems().get(0).urls());
     assertEquals("https://v/1.mp4", post.firstVideoUrl());
     assertEquals(5000L, post.music().startMs());
     assertNull(post.music().durationMs());

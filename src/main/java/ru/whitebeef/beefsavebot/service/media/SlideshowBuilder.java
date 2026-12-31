@@ -114,8 +114,9 @@ public class SlideshowBuilder {
       command.addAll(List.of("-map", "[a]", "-c:a", "aac", "-b:a", "160k"));
     }
     Path output = outputDir.resolve(baseName + ".mp4");
-    command.addAll(List.of("-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
-        "-pix_fmt", "yuv420p", "-t", number(total), "-movflags", "+faststart",
+    command.addAll(List.of("-c:v", "libx264", "-preset", "veryfast", "-crf",
+        String.valueOf(quality.getX264Crf()), "-pix_fmt", "yuv420p", "-t", number(total),
+        "-movflags", "+faststart",
         output.toString()));
 
     log.info("Склейка слайд-шоу: {} слайдов, {} с", slides.size(), number(total));

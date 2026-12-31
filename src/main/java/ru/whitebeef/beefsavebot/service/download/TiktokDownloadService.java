@@ -125,14 +125,21 @@ public class TiktokDownloadService extends AbstractYtDlpDownloadService {
             }
 
             List<Path> images = new ArrayList<>();
-            List<String> urls = slideshow.imageUrls();
-            for (int i = 0; i < urls.size() && i < SlideshowBuilder.MAX_SLIDES; i++) {
-                Path image = dir.resolve(String.format("slide_%03d%s", i, imageExtension(urls.get(i))));
+            List<Photo> photos = slideshow.images();
+            for (int i = 0; i < photos.size() && i < SlideshowBuilder.MAX_SLIDES; i++) {
+                Photo photo = photos.get(i);
+                Path image = dir.resolve(String.format("slide_%03d%s", i,
+                    imageExtension(photo.getUrl())));
                 try {
-                    slideshowFetcher.download(urls.get(i), image);
+                    slideshowFetcher.downloadImage(photo.getUrls(), image);
                     images.add(image);
-                } catch (Exception e) {
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                } catch (IOException e) {
                     log.warn("Не удалось скачать слайд {}: {}", i + 1, e.getMessage());
+                    throw new UserFacingException("Не удалось скачать картинку " + (i + 1)
+                        + " из " + photos.size() + ". Попробуйте ещё раз");
                 }
             }
             if (images.isEmpty()) {

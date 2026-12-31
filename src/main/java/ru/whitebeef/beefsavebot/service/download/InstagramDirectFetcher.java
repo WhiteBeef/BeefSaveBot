@@ -12,6 +12,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
@@ -21,6 +22,7 @@ import org.springframework.stereotype.Component;
  */
 @Slf4j
 @Component
+@RequiredArgsConstructor
 public class InstagramDirectFetcher {
 
   private static final String USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -31,7 +33,9 @@ public class InstagramDirectFetcher {
       "\"video_url\"\\s*:\\s*\"(https?://[^\"]+)\"");
   private static final Pattern OG_VIDEO = Pattern.compile(
       "<meta[^>]+property=\"og:video(?::secure_url)?\"[^>]+content=\"([^\"]+)\"");
+  private static final String REFERER = "https://www.instagram.com/";
 
+  private final ImageDownloader imageDownloader;
   private final HttpClient httpClient = HttpClient.newBuilder()
       .followRedirects(HttpClient.Redirect.NORMAL)
       .cookieHandler(new CookieManager())
@@ -78,6 +82,10 @@ public class InstagramDirectFetcher {
     }
   }
 
+  public void downloadImage(List<String> urls, Path target) throws IOException, InterruptedException {
+    imageDownloader.download(urls, target, REFERER);
+  }
+
   /**
    * Ищет ссылку на видео в HTML: поле video_url (в том числе внутри экранированного JSON) или
    * метатег og:video.
@@ -119,7 +127,7 @@ public class InstagramDirectFetcher {
         .timeout(Duration.ofSeconds(30))
         .header("User-Agent", USER_AGENT)
         .header("Accept-Language", "en-US,en;q=0.9")
-        .header("Referer", "https://www.instagram.com/")
+        .header("Referer", REFERER)
         .GET()
         .build();
   }

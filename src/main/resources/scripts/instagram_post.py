@@ -8,6 +8,7 @@ yt-dlp не отдаёт ни картинки фото-постов, ни их 
 """
 import json
 import sys
+from typing import Any
 
 import yt_dlp
 from yt_dlp.extractor.instagram import InstagramBaseIE
@@ -15,31 +16,32 @@ from yt_dlp.extractor.instagram import InstagramBaseIE
 MUSIC_URL_KEYS = ('progressive_download_url', 'fast_start_progressive_download_url')
 
 
-def best_image(media):
+def image_urls(media: dict[str, Any]) -> list[str]:
     candidates = ((media.get('image_versions2') or {}).get('candidates')) or []
     candidates = [c for c in candidates if isinstance(c, dict) and c.get('url')]
     if not candidates:
-        return media.get('display_uri') or media.get('display_url')
-    best = max(candidates, key=lambda c: (c.get('width') or 0) * (c.get('height') or 0))
-    return best['url']
+        fallback = media.get('display_uri') or media.get('display_url')
+        return [fallback] if fallback else []
+    candidates.sort(key=lambda c: (c.get('width') or 0) * (c.get('height') or 0), reverse=True)
+    return list(dict.fromkeys(c['url'] for c in candidates))
 
 
-def best_video(media):
+def best_video(media: dict[str, Any]) -> str | None:
     versions = [v for v in (media.get('video_versions') or []) if isinstance(v, dict) and v.get('url')]
     if not versions:
         return None
     return max(versions, key=lambda v: (v.get('width') or 0) * (v.get('height') or 0))['url']
 
 
-def item(media):
+def item(media: dict[str, Any]) -> dict[str, Any] | None:
     video = best_video(media)
     if video:
         return {'type': 'video', 'url': video}
-    image = best_image(media)
-    return {'type': 'image', 'url': image} if image else None
+    images = image_urls(media)
+    return {'type': 'image', 'url': images[0], 'urls': images} if images else None
 
 
-def find_key(node, keys):
+def find_key(node: Any, keys: tuple[str, ...]) -> Any:
     """Первое значение по любому из ключей где угодно внутри node."""
     if isinstance(node, dict):
         for key in keys:
@@ -57,7 +59,7 @@ def find_key(node, keys):
     return None
 
 
-def music(product):
+def music(product: dict[str, Any]) -> dict[str, Any] | None:
     for key in ('music_metadata', 'clips_metadata', 'music_info'):
         subtree = product.get(key)
         url = find_key(subtree, MUSIC_URL_KEYS)
@@ -72,7 +74,7 @@ def music(product):
     return None
 
 
-def main():
+def main() -> None:
     args = sys.argv[1:]
     url = args[0]
     options = {
@@ -89,7 +91,7 @@ def main():
     captured = []
     original = InstagramBaseIE._extract_product
 
-    def capture(self, product_info, *rest, **kwargs):
+    def capture(self: Any, product_info: Any, *rest: Any, **kwargs: Any) -> Any:
         captured.append(product_info[0] if isinstance(product_info, list) else product_info)
         return original(self, product_info, *rest, **kwargs)
 

@@ -14,11 +14,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import ru.whitebeef.beefsavebot.configuration.DownloadConfiguration;
@@ -30,6 +32,7 @@ import ru.whitebeef.beefsavebot.service.media.UserFacingException;
  */
 @Slf4j
 @Component
+@RequiredArgsConstructor
 public class TiktokSlideshowFetcher {
 
   private static final String USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -42,6 +45,7 @@ public class TiktokSlideshowFetcher {
   private static final Pattern POST_ID = Pattern.compile("/(?:photo|video)/(\\d+)");
 
   private final DownloadConfiguration downloadConfiguration;
+  private final ImageDownloader imageDownloader;
   private final ObjectMapper mapper = new ObjectMapper();
   private final HttpClient httpClient = HttpClient.newBuilder()
       .followRedirects(HttpClient.Redirect.NORMAL)
@@ -49,17 +53,15 @@ public class TiktokSlideshowFetcher {
       .connectTimeout(Duration.ofSeconds(15))
       .build();
 
-  public TiktokSlideshowFetcher(DownloadConfiguration downloadConfiguration) {
-    this.downloadConfiguration = downloadConfiguration;
-  }
-
   /**
-   * @param imageUrls ссылки на картинки по порядку
-   * @param musicUrl  ссылка на музыку или {@code null}
+   * @param images   картинки по порядку, у каждой есть запасные адреса
+   * @param musicUrl ссылка на музыку или {@code null}
    */
-  public record Slideshow(List<String> imageUrls, String musicUrl, String title,
-                          String author) {
+  public record Slideshow(List<Photo> images, String musicUrl, String title, String author) {
 
+    public List<String> imageUrls() {
+      return images.stream().map(Photo::getUrl).toList();
+    }
   }
 
   /**
@@ -219,6 +221,10 @@ public class TiktokSlideshowFetcher {
     }
   }
 
+  public void downloadImage(List<String> urls, Path target) throws IOException, InterruptedException {
+    imageDownloader.download(urls, target, REFERER);
+  }
+
   private HttpRequest.Builder request(String url) {
     return HttpRequest.newBuilder(URI.create(url))
         .timeout(Duration.ofSeconds(30))
@@ -261,50 +267,66 @@ public class TiktokSlideshowFetcher {
   }
 
   private static Slideshow fromItem(JsonNode item) {
-    JsonNode images = item.path("imagePost").path("images");
-    if (!images.isArray() || images.isEmpty()) {
+    JsonNode imageNodes = item.path("imagePost").path("images");
+    if (!imageNodes.isArray() || imageNodes.isEmpty()) {
       return null;
     }
-    List<String> urls = new ArrayList<>();
-    for (JsonNode image : images) {
-      JsonNode urlList = image.path("imageURL").path("urlList");
-      if (!urlList.isArray() || urlList.isEmpty()) {
-        urlList = image.path("displayImage").path("urlList");
+    List<Photo> photos = new ArrayList<>();
+    for (JsonNode image : imageNodes) {
+      Photo photo = photo(image);
+      if (photo == null) {
+        return null;
       }
-      String best = bestImageUrl(urlList);
-      if (best != null) {
-        urls.add(best);
-      }
-    }
-    if (urls.isEmpty()) {
-      return null;
+      photos.add(photo);
     }
     JsonNode music = item.path("music");
     String musicUrl = music.path("playUrl").isTextual() ? music.path("playUrl").asText(null)
         : music.path("playUrl").path("urlList").path(0).asText(null);
-    return new Slideshow(urls, blankToNull(musicUrl), blankToNull(item.path("desc").asText(null)),
+    return new Slideshow(photos, blankToNull(musicUrl), blankToNull(item.path("desc").asText(null)),
         blankToNull(item.path("author").path("uniqueId").asText(null)));
   }
 
-  /**
-   * Предпочитаем JPEG: его точно прочитает ffmpeg.
-   */
-  private static String bestImageUrl(JsonNode urlList) {
-    String first = null;
+  private static Photo photo(JsonNode image) {
+    List<JsonNode> sources = new ArrayList<>();
+    for (String field : List.of("imageURL", "displayImage")) {
+      JsonNode source = image.path(field);
+      if (source.path("urlList").isArray() && !source.path("urlList").isEmpty()) {
+        sources.add(source);
+      }
+    }
+    sources.sort(Comparator.comparingLong(TiktokSlideshowFetcher::pixelCount).reversed());
+    List<String> urls = new ArrayList<>();
+    for (JsonNode source : sources) {
+      for (String url : preferredImageUrls(source.path("urlList"))) {
+        if (!urls.contains(url)) {
+          urls.add(url);
+        }
+      }
+    }
+    return urls.isEmpty() ? null : new Photo(urls);
+  }
+
+  private static long pixelCount(JsonNode source) {
+    return source.path("width").asLong() * source.path("height").asLong();
+  }
+
+  private static List<String> preferredImageUrls(JsonNode urlList) {
+    List<String> jpeg = new ArrayList<>();
+    List<String> other = new ArrayList<>();
     for (JsonNode node : urlList) {
       String url = node.asText("");
       if (url.isBlank()) {
         continue;
       }
-      if (first == null) {
-        first = url;
-      }
       String lower = url.toLowerCase(Locale.ROOT);
       if (lower.contains(".jpeg") || lower.contains(".jpg")) {
-        return url;
+        jpeg.add(url);
+      } else {
+        other.add(url);
       }
     }
-    return first;
+    jpeg.addAll(other);
+    return jpeg;
   }
 
   /**
@@ -316,20 +338,20 @@ public class TiktokSlideshowFetcher {
       return null;
     }
     JsonNode data = root.path("data");
-    List<String> urls = new ArrayList<>();
+    List<Photo> photos = new ArrayList<>();
     data.path("images").forEach(image -> {
       if (!image.asText("").isBlank()) {
-        urls.add(image.asText());
+        photos.add(new Photo(List.of(image.asText())));
       }
     });
-    if (urls.isEmpty()) {
+    if (photos.isEmpty()) {
       return null;
     }
     String music = data.path("music").asText(null);
     if (music == null || music.isBlank()) {
       music = data.path("music_info").path("play").asText(null);
     }
-    return new Slideshow(urls, blankToNull(music), blankToNull(data.path("title").asText(null)),
+    return new Slideshow(photos, blankToNull(music), blankToNull(data.path("title").asText(null)),
         blankToNull(data.path("author").path("unique_id").asText(null)));
   }
 

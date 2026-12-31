@@ -43,8 +43,12 @@ public class InstagramPostFetcher {
       return !items.isEmpty() && items.stream().noneMatch(Item::video);
     }
 
+    public List<Item> imageItems() {
+      return items.stream().filter(item -> !item.video()).toList();
+    }
+
     public List<String> imageUrls() {
-      return items.stream().filter(item -> !item.video()).map(Item::url).toList();
+      return imageItems().stream().map(Item::url).toList();
     }
 
     public String firstVideoUrl() {
@@ -52,8 +56,19 @@ public class InstagramPostFetcher {
     }
   }
 
-  public record Item(boolean video, String url) {
+  public record Item(boolean video, String url, List<String> urls) {
 
+    public Item(boolean video, String url) {
+      this(video, url, List.of(url));
+    }
+
+    public Item {
+      if (urls == null || urls.isEmpty()) {
+        urls = List.of(url);
+      } else {
+        urls = List.copyOf(urls);
+      }
+    }
   }
 
   /**
@@ -133,7 +148,14 @@ public class InstagramPostFetcher {
       for (JsonNode item : root.path("items")) {
         String itemUrl = text(item, "url");
         if (itemUrl != null) {
-          items.add(new Item("video".equals(text(item, "type")), itemUrl));
+          List<String> urls = new ArrayList<>();
+          item.path("urls").forEach(candidate -> {
+            String value = candidate.asText("");
+            if (!value.isBlank()) {
+              urls.add(value);
+            }
+          });
+          items.add(new Item("video".equals(text(item, "type")), itemUrl, urls));
         }
       }
       JsonNode musicNode = root.path("music");
