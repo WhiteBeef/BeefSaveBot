@@ -354,17 +354,15 @@ public class BeefSaveApiController {
     return q;
   }
 
-  static CropRange crop(String start, String end) {
+  public static CropRange crop(String start, String end) {
     boolean s = start != null && !start.isBlank();
     boolean e = end != null && !end.isBlank();
     if (!s && !e) {
       return null;
     }
-    if (!s || !e) {
-      throw new UserFacingException("Для обрезки нужны и start, и end");
-    }
-    CropRange range = new CropRange(TimeCode.parse(start), TimeCode.parse(end));
-    if (range.start().frame() == null && range.end().frame() == null
+    CropRange range = new CropRange(TimeCode.parse(s ? start : "0"),
+        e ? TimeCode.parse(end) : null);
+    if (range.end() != null && range.start().frame() == null && range.end().frame() == null
         && range.end().seconds() <= range.start().seconds()) {
       throw new UserFacingException("Конец фрагмента должен быть позже начала");
     }

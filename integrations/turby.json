@@ -14,8 +14,8 @@
         {"name": "url", "type": "string", "description": "Ссылка на видео или трек", "required": true},
         {"name": "format", "type": "string", "description": "MP4 (по умолчанию для видео), MP3 — только звук, WEBM, WEBP — анимация", "enum": ["MP4", "MP3", "WEBM", "WEBP"]},
         {"name": "quality", "type": "string", "description": "Качество, по умолчанию MEDIUM", "enum": ["LOW", "MEDIUM", "HIGH"]},
-        {"name": "start", "type": "string", "description": "Начало фрагмента: 1:23 или 0:01:23:12 (с кадром)"},
-        {"name": "end", "type": "string", "description": "Конец фрагмента"}
+        {"name": "start", "type": "string", "description": "Начало фрагмента: 1:23 или 0:01:23:12 (с кадром); без end — до конца"},
+        {"name": "end", "type": "string", "description": "Конец фрагмента; без start — первые N секунд"}
       ],
       "steps": [{"name": "send", "method": "POST", "url": "/api/v1/media",
         "body": {"url": "{{arg.url}}", "format": "{{arg.format}}", "quality": "{{arg.quality}}",
@@ -30,7 +30,7 @@
         {"name": "format", "type": "string", "enum": ["MP4", "MP3", "WEBM", "WEBP"]},
         {"name": "quality", "type": "string", "enum": ["LOW", "MEDIUM", "HIGH"]},
         {"name": "start", "type": "string", "description": "Начало фрагмента"},
-        {"name": "end", "type": "string", "description": "Конец фрагмента"}
+        {"name": "end", "type": "string", "description": "Конец фрагмента; без start — первые N секунд"}
       ],
       "steps": [{"name": "get", "method": "POST", "url": "/api/v1/media",
         "body": {"url": "{{arg.url}}", "format": "{{arg.format}}", "quality": "{{arg.quality}}",

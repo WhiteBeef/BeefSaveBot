@@ -73,12 +73,29 @@ public class InstagramDirectFetcher {
     return null;
   }
 
-  public void download(String videoUrl, Path target) throws IOException, InterruptedException {
-    HttpResponse<Path> response = httpClient.send(request(videoUrl),
+  public void download(String mediaUrl, Path target) throws IOException, InterruptedException {
+    IOException lastError = new IOException("Пустой ответ при скачивании медиа Instagram");
+    for (int attempt = 0; attempt < 2; attempt++) {
+      try {
+        downloadOnce(mediaUrl, target);
+        return;
+      } catch (IOException e) {
+        lastError = e;
+        Files.deleteIfExists(target);
+      } catch (InterruptedException e) {
+        Files.deleteIfExists(target);
+        throw e;
+      }
+    }
+    throw lastError;
+  }
+
+  private void downloadOnce(String mediaUrl, Path target) throws IOException, InterruptedException {
+    HttpResponse<Path> response = httpClient.send(request(mediaUrl),
         HttpResponse.BodyHandlers.ofFile(target));
     if (response.statusCode() != 200 || Files.size(target) == 0) {
       Files.deleteIfExists(target);
-      throw new IOException("HTTP " + response.statusCode() + " при скачивании видео Instagram");
+      throw new IOException("HTTP " + response.statusCode() + " при скачивании медиа Instagram");
     }
   }
 

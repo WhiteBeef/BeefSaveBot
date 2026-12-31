@@ -272,8 +272,7 @@ public class InlineDownloadHandler {
         : crop == null ? RequestType.DOWNLOAD : RequestType.CROP;
     String requestText = isTrack
         ? track.provider().getTitle() + ": " + track.display() + " [inline]"
-        : link.url() + (crop == null ? "" : " " + crop.start().source() + " "
-            + crop.end().source()) + " [inline]";
+        : link.url() + (crop == null ? "" : " " + crop) + " [inline]";
     RequestLog requestLog = requestService.saveRequest(userInfo, requestType, requestText,
         quality, format);
 

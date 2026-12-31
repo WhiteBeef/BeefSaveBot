@@ -49,6 +49,15 @@ class MediaCacheServiceTest {
     assertNotEquals(base, MediaCacheService.key(url, OutputFormat.MP4, Quality.HIGH, crop));
   }
 
+  @Test
+  public void keySeparatesOpenEndedCropAndRefreshesInstagramPhotoPosts() {
+    String url = "https://www.instagram.com/p/photo/";
+    String base = MediaCacheService.key(url, OutputFormat.MP4, Quality.HIGH, null);
+    assertTrue(base.startsWith("instagram-photo-v2|"));
+    CropRange openEnded = new CropRange(TimeCode.parse("0:10"), null);
+    assertNotEquals(base, MediaCacheService.key(url, OutputFormat.MP4, Quality.HIGH, openEnded));
+  }
+
   private static MediaCacheService service(boolean enabled, int hours, MediaCacheEntry entry,
       MediaCacheRepository repository) {
     DownloadConfiguration configuration = new DownloadConfiguration();

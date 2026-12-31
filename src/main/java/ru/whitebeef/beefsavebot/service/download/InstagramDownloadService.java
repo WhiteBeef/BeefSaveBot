@@ -144,9 +144,13 @@ public class InstagramDownloadService extends AbstractYtDlpDownloadService {
         try {
           music = dir.resolve("music.m4a");
           directFetcher.download(musicInfo.url(), music);
-        } catch (Exception e) {
-          log.warn("Не удалось скачать музыку поста: {}", e.getMessage());
-          music = null;
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          throw e;
+        } catch (IOException e) {
+          log.warn("Не удалось скачать музыку поста после двух попыток: {}", e.getMessage());
+          throw new UserFacingException("Не удалось скачать музыку поста Instagram. "
+              + "Попробуйте ещё раз");
         }
       }
       double start = musicInfo == null || musicInfo.startMs() == null ? 0

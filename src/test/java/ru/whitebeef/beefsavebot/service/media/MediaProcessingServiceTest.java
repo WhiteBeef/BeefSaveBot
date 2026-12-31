@@ -160,6 +160,17 @@ class MediaProcessingServiceTest {
   }
 
   @Test
+  public void cropsByDurationOrFromStartToEnd() throws Exception {
+    CropRange firstSeconds = new CropRange(TimeCode.parse("0"), TimeCode.parse("1.2"));
+    File beginning = service.process(source, OutputFormat.MP4, Quality.HIGH, firstSeconds);
+    assertEquals(1.2, probe(beginning).path("format").path("duration").asDouble(), 0.1);
+
+    CropRange openEnded = new CropRange(TimeCode.parse("0:02"), null);
+    File tail = service.process(source, OutputFormat.MP4, Quality.HIGH, openEnded);
+    assertEquals(2.0, probe(tail).path("format").path("duration").asDouble(), 0.1);
+  }
+
+  @Test
   void convertsToMp3() throws Exception {
     File result = service.process(source, OutputFormat.MP3, Quality.LOW, null);
     JsonNode probe = probe(result);

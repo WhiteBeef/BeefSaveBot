@@ -52,10 +52,15 @@ public class MediaCacheService {
    * Ключ кэша для ссылки или трека с учётом всего, что влияет на результат.
    */
   public static String key(String source, OutputFormat format, Quality quality, CropRange crop) {
-    StringBuilder key = new StringBuilder(normalize(source)).append('|').append(format)
+    String normalized = normalize(source);
+    if (normalized.contains("instagram.com/p/")) {
+      normalized = "instagram-photo-v2|" + normalized;
+    }
+    StringBuilder key = new StringBuilder(normalized).append('|').append(format)
         .append('|').append(quality);
     if (crop != null) {
-      key.append('|').append(crop.start().source()).append('-').append(crop.end().source());
+      key.append('|').append(crop.start().source()).append('-')
+          .append(crop.end() == null ? "end" : crop.end().source());
     }
     return key.length() > 1024 ? key.substring(0, 1024) : key.toString();
   }

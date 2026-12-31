@@ -91,7 +91,7 @@ public class SlideshowBuilder {
           .append(":force_original_aspect_ratio=decrease[fg").append(i).append("];")
           .append("[bg").append(i).append("][fg").append(i)
           .append("]overlay=(W-w)/2:(H-h)/2,setsar=1,fps=").append(FPS)
-          .append(",format=yuv420p[s").append(i).append("];");
+          .append(",scale=out_range=limited,format=yuv420p[s").append(i).append("];");
     }
     String last = "s0";
     for (int i = 1; i < slides.size(); i++) {
@@ -111,13 +111,13 @@ public class SlideshowBuilder {
 
     command.addAll(List.of("-filter_complex", filter.toString(), "-map", "[" + last + "]"));
     if (audio != null) {
-      command.addAll(List.of("-map", "[a]", "-c:a", "aac", "-b:a", "160k"));
+      command.addAll(List.of("-map", "[a]", "-c:a", "aac", "-b:a", "160k", "-ar", "44100"));
     }
     Path output = outputDir.resolve(baseName + ".mp4");
-    command.addAll(List.of("-c:v", "libx264", "-preset", "veryfast", "-crf",
-        String.valueOf(quality.getX264Crf()), "-pix_fmt", "yuv420p", "-t", number(total),
-        "-movflags", "+faststart",
-        output.toString()));
+    command.addAll(List.of("-c:v", "libx264", "-profile:v", "high", "-level:v", "4.1",
+        "-preset", "veryfast", "-crf", String.valueOf(quality.getX264Crf()),
+        "-pix_fmt", "yuv420p", "-video_track_timescale", "15360", "-t", number(total),
+        "-movflags", "+faststart", output.toString()));
 
     log.info("Склейка слайд-шоу: {} слайдов, {} с", slides.size(), number(total));
     Process process = new ProcessBuilder(command).inheritIO().start();
@@ -125,7 +125,7 @@ public class SlideshowBuilder {
       process.destroyForcibly();
       throw new UserFacingException("Склейка слайд-шоу заняла слишком много времени");
     }
-    if (process.exitValue() != 0 || !Files.exists(output)) {
+    if (process.exitValue() != 0 || !Files.exists(output) || Files.size(output) == 0) {
       throw new IOException("ffmpeg не смог склеить слайд-шоу (код " + process.exitValue() + ")");
     }
     return output.toFile();

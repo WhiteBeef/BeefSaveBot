@@ -2,6 +2,7 @@ package ru.whitebeef.beefsavebot.service.download;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -13,6 +14,7 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.jupiter.api.BeforeEach;
@@ -25,6 +27,7 @@ import ru.whitebeef.beefsavebot.service.media.SlideshowBuilder;
 import java.util.List;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 
 class InstagramDownloadServiceTest {
@@ -181,6 +184,22 @@ class InstagramDownloadServiceTest {
         argThat(music -> music != null), eq(12.0), eq(15.0), eq(Quality.HIGH), any(),
         eq("Отпуск"));
     verify(ytDlpClient, never()).fetchMetadata(anyString(), anyList());
+  }
+
+  @Test
+  public void photoPostReportsMusicDownloadFailure() throws Exception {
+    String postUrl = "https://www.instagram.com/p/DPhoto123/";
+    when(postFetcher.fetch(postUrl)).thenReturn(new InstagramPostFetcher.Post("Фото", "user",
+        List.of(new InstagramPostFetcher.Item(false, "https://img/1.jpg")),
+        new InstagramPostFetcher.Music("https://music/track.m4a", 0L, 15_000L, "Song",
+            "Artist")));
+    doThrow(new IOException("HTTP 403")).when(directFetcher).download(anyString(), any());
+
+    assertThrows(ru.whitebeef.beefsavebot.service.media.UserFacingException.class,
+        () -> service.downloadVideo(postUrl,
+            new DownloadOptions(Quality.HIGH, false, MAX_BYTES)));
+    verify(slideshowBuilder, never()).build(anyList(), any(), anyDouble(), any(), any(), any(),
+        anyString());
   }
 
   @Test

@@ -48,7 +48,13 @@ class SlideshowBuilderTest {
     JsonNode videoStream = probe.path("streams").get(0);
     assertEquals(720, videoStream.path("width").asInt());
     assertEquals(1280, videoStream.path("height").asInt());
-    assertEquals("audio", probe.path("streams").get(1).path("codec_type").asText());
+    assertEquals("h264", videoStream.path("codec_name").asText());
+    assertEquals("High", videoStream.path("profile").asText());
+    assertEquals("yuv420p", videoStream.path("pix_fmt").asText());
+    JsonNode audioStream = probe.path("streams").get(1);
+    assertEquals("aac", audioStream.path("codec_name").asText());
+    assertEquals("44100", audioStream.path("sample_rate").asText());
+    run(List.of("ffmpeg", "-loglevel", "error", "-i", video.getAbsolutePath(), "-f", "null", "-"));
     // 3 слайда по 3 с минус 2 перехода по 0.5 с
     assertEquals(8.0, probe.path("format").path("duration").asDouble(), 0.2);
   }

@@ -112,10 +112,13 @@ class BeefSaveApiControllerTest {
   }
 
   @Test
-  void cropNeedsBothEndsInOrder() {
+  public void cropSupportsDurationAndOpenEndedStart() {
     assertThat(BeefSaveApiController.crop(null, "")).isNull();
     assertThat(BeefSaveApiController.crop("1:00", "1:30").start().seconds()).isEqualTo(60);
-    assertThatThrownBy(() -> BeefSaveApiController.crop("1:00", null)).isInstanceOf(UserFacingException.class);
-    assertThatThrownBy(() -> BeefSaveApiController.crop("2:00", "1:00")).hasMessageContaining("позже");
+    assertThat(BeefSaveApiController.crop(null, "15").start().seconds()).isZero();
+    assertThat(BeefSaveApiController.crop(null, "15").end().seconds()).isEqualTo(15);
+    assertThat(BeefSaveApiController.crop("1:00", null).end()).isNull();
+    assertThatThrownBy(() -> BeefSaveApiController.crop("2:00", "1:00"))
+        .hasMessageContaining("позже");
   }
 }

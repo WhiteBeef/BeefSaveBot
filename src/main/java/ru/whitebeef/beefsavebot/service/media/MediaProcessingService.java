@@ -61,22 +61,22 @@ public class MediaProcessingService {
     Double duration = null;
     if (crop != null) {
       double from = crop.start().toSeconds(info.fps());
-      double to = crop.end().toSeconds(info.fps());
-      if (to <= from) {
+      Double to = crop.end() == null ? info.duration() : crop.end().toSeconds(info.fps());
+      if (to != null && to <= from) {
         throw new UserFacingException("Конец фрагмента должен быть позже начала");
       }
       if (info.duration() != null && from >= info.duration()) {
         throw new UserFacingException("Начало фрагмента дальше конца видео (длительность "
             + formatSeconds(info.duration()) + ")");
       }
-      if (info.duration() != null) {
+      if (to != null && info.duration() != null) {
         to = Math.min(to, info.duration());
       }
       // Сдвиг на полкадра назад: кадр, начинающийся ровно в таймкоде, гарантированно попадёт в
       // фрагмент, а предыдущий — нет
       double shift = info.fps() != null && info.fps() > 0 ? 0.5 / info.fps() : 0;
       start = Math.max(0, from - shift);
-      duration = to - from;
+      duration = to == null ? null : to - from;
     }
     double resultDuration = duration != null ? duration
         : info.duration() != null ? info.duration() : -1;

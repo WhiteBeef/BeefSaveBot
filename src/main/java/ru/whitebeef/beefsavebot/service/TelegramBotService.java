@@ -82,7 +82,6 @@ import ru.whitebeef.beefsavebot.service.music.TrackResult;
 import ru.whitebeef.beefsavebot.service.media.LinkRequest;
 import ru.whitebeef.beefsavebot.service.media.MediaProcessingService;
 import ru.whitebeef.beefsavebot.service.media.MediaSender;
-import ru.whitebeef.beefsavebot.service.media.TimeCode;
 import ru.whitebeef.beefsavebot.service.media.UserFacingException;
 import ru.whitebeef.beefsavebot.util.Html;
 
@@ -150,7 +149,7 @@ public class TelegramBotService extends TelegramLongPollingBot {
     List<BotCommand> userCommands = List.of(
         new BotCommand("start", "Что умеет бот"),
         new BotCommand("settings", "Качество и формат"),
-        new BotCommand("crop", "Обрезать видео: /crop ссылка начало конец"),
+        new BotCommand("crop", "Обрезать видео: /crop ссылка время"),
         new BotCommand("save", "Скачать видео по ссылке из сообщения, на которое отвечаете"),
         new BotCommand("convert", "Конвертер файлов"),
         new BotCommand("help", "Помощь"));
@@ -545,14 +544,15 @@ public class TelegramBotService extends TelegramLongPollingBot {
         + "презентации, данные — просто пришли файл (подробнее — /convert)\n\n"
         + "<b>Команды:</b>\n"
         + "/settings — качество и формат\n"
-        + "/crop &lt;ссылка&gt; &lt;начало&gt; &lt;конец&gt; — обрезать видео\n"
+        + "/crop &lt;ссылка&gt; &lt;время&gt; — обрезать видео\n"
         + "/convert — какие форматы умею конвертировать\n"
         + "/help — это сообщение\n\n"
         + "<b>В любом чате:</b> напиши <code>@" + Html.escape(getBotUsername())
         + " ссылка</code> и выбери подсказку — видео отправится прямо в этот чат. "
         + "В группах, где есть бот, ответьте командой /save на сообщение со ссылкой — видео "
         + "придёт ответом на него. Или упомяните бота со ссылкой в тексте сообщения. "
-        + "После ссылки можно указать начало и конец фрагмента: <code>ссылка 0:10 0:25</code>\n\n"
+        + "После ссылки можно указать длину в секундах (<code>ссылка 15</code>), начало "
+        + "(<code>ссылка 0:10</code>) или интервал (<code>ссылка 0:10 0:25</code>)\n\n"
         + "👨‍💻 Автор: " + author + "\n"
         + githubLine()
         + "\n"
@@ -649,32 +649,18 @@ public class TelegramBotService extends TelegramLongPollingBot {
 
   private void handleCrop(Long chatId, UserInfo userInfo, String args)
       throws TelegramApiException {
-    String[] tokens = args.isBlank() ? new String[0] : args.split("\\s+");
-    String startText;
-    String endText;
-    if (tokens.length == 3) {
-      startText = tokens[1];
-      endText = tokens[2];
-    } else if (tokens.length == 2 && tokens[1].split("-").length == 2) {
-      startText = tokens[1].split("-")[0];
-      endText = tokens[1].split("-")[1];
-    } else {
-      sendHtml(chatId, cropHelpText(), null);
-      return;
-    }
-    CropRange range;
+    LinkRequest link;
     try {
-      range = new CropRange(TimeCode.parse(startText), TimeCode.parse(endText));
+      link = LinkRequest.parse(args);
     } catch (UserFacingException e) {
       sendHtml(chatId, "⚠️ " + Html.escape(e.getMessage()) + "\n\n" + cropHelpText(), null);
       return;
     }
-    if (range.start().frame() == null && range.end().frame() == null
-        && range.end().seconds() <= range.start().seconds()) {
-      sendText(chatId, "⚠️ Конец фрагмента должен быть позже начала");
+    if (link == null || link.crop() == null) {
+      sendHtml(chatId, cropHelpText(), null);
       return;
     }
-    handleDownload(chatId, userInfo, tokens[0], range);
+    handleDownload(chatId, userInfo, link.url(), link.crop());
   }
 
   private String cropHelpText() {
@@ -682,6 +668,8 @@ public class TelegramBotService extends TelegramLongPollingBot {
         ✂️ <b>Обрезка видео</b>
 
         Формат: <code>/crop ссылка начало конец</code>
+        Одно число — длительность с начала: <code>/crop ссылка 15</code>
+        Один таймкод — от начала фрагмента до конца видео: <code>/crop ссылка 0:15</code>
 
         Таймкоды можно писать так:
         • <code>83</code> или <code>83.5</code> — секунды
@@ -707,8 +695,7 @@ public class TelegramBotService extends TelegramLongPollingBot {
   private void handleDownload(Long chatId, UserInfo userInfo, String url, CropRange crop,
       Integer replyTo) throws TelegramApiException {
     RequestType requestType = crop == null ? RequestType.DOWNLOAD : RequestType.CROP;
-    String requestText = crop == null ? url : url + " " + crop.start().source() + " "
-        + crop.end().source();
+    String requestText = crop == null ? url : url + " " + crop;
 
     if (!videoDownloadService.canDownloadVideo(url)) {
       if (crop == null) {

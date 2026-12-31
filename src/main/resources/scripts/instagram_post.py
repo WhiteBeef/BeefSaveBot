@@ -60,18 +60,18 @@ def find_key(node: Any, keys: tuple[str, ...]) -> Any:
 
 
 def music(product: dict[str, Any]) -> dict[str, Any] | None:
-    for key in ('music_metadata', 'clips_metadata', 'music_info'):
-        subtree = product.get(key)
-        url = find_key(subtree, MUSIC_URL_KEYS)
-        if url:
-            return {
-                'url': url,
-                'start_ms': find_key(subtree, ('audio_asset_start_time_in_ms',)),
-                'duration_ms': find_key(subtree, ('overlap_duration_in_ms', 'duration_in_ms')),
-                'title': find_key(subtree, ('title', 'song_name')),
-                'artist': find_key(subtree, ('display_artist', 'artist_name')),
-            }
-    return None
+    url = find_key(product, MUSIC_URL_KEYS)
+    if not url:
+        return None
+    metadata = find_key(product, ('music_metadata', 'clips_metadata', 'music_info'))
+    scope = metadata if isinstance(metadata, (dict, list)) and metadata else product
+    return {
+        'url': url,
+        'start_ms': find_key(product, ('audio_asset_start_time_in_ms',)),
+        'duration_ms': find_key(product, ('overlap_duration_in_ms', 'duration_in_ms')),
+        'title': find_key(scope, ('title', 'song_name')),
+        'artist': find_key(scope, ('display_artist', 'artist_name')),
+    }
 
 
 def main() -> None:

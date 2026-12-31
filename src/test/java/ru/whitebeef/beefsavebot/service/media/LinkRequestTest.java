@@ -38,6 +38,20 @@ class LinkRequestTest {
   }
 
   @Test
+  public void parsesDurationAndOpenEndedStart() {
+    LinkRequest duration = LinkRequest.parse("https://www.instagram.com/p/x/ 15");
+    assertEquals(0, duration.crop().start().seconds(), 1e-9);
+    assertEquals(15, duration.crop().end().seconds(), 1e-9);
+
+    LinkRequest fractional = LinkRequest.parse("https://www.instagram.com/p/x/ 15,5");
+    assertEquals(15.5, fractional.crop().end().seconds(), 1e-9);
+
+    LinkRequest start = LinkRequest.parse("https://www.instagram.com/p/x/ 0:15");
+    assertEquals(15, start.crop().start().seconds(), 1e-9);
+    assertNull(start.crop().end());
+  }
+
+  @Test
   void handlesMissingOrBrokenInput() {
     assertNull(LinkRequest.parse("просто текст"));
     assertNull(LinkRequest.parse(null));

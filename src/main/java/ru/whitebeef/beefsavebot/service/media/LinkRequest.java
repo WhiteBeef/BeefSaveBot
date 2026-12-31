@@ -5,8 +5,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Ссылка из произвольного текста и, если после неё указаны два таймкода, фрагмент для обрезки:
- * {@code "глянь https://youtu.be/xxx 0:10 0:25"}.
+ * Ссылка из произвольного текста и фрагмент для обрезки. Одно число задаёт длительность с начала,
+ * один таймкод — начало до конца видео, два таймкода — интервал.
  *
  * @param crop фрагмент или {@code null}
  */
@@ -33,12 +33,16 @@ public record LinkRequest(String url, CropRange crop) {
     CropRange crop = null;
     if (rest.length >= 2 && looksLikeTimeCode(rest[0]) && looksLikeTimeCode(rest[1])) {
       crop = new CropRange(TimeCode.parse(rest[0]), TimeCode.parse(rest[1]));
-    } else if (rest.length >= 1 && rest[0].matches("[\\d:.,;]+-[\\d:.,;]+")) {
+    } else if (rest.length == 1 && looksLikeTimeCode(rest[0])) {
+      TimeCode time = TimeCode.parse(rest[0]);
+      crop = rest[0].matches("\\d+(?:[.,]\\d+)?")
+          ? new CropRange(TimeCode.parse("0"), time) : new CropRange(time, null);
+    } else if (rest.length == 1 && rest[0].matches("[\\d:.,;]+-[\\d:.,;]+")) {
       String[] range = rest[0].split("-");
       crop = new CropRange(TimeCode.parse(range[0]), TimeCode.parse(range[1]));
     }
-    if (crop != null && crop.start().frame() == null && crop.end().frame() == null
-        && crop.end().seconds() <= crop.start().seconds()) {
+    if (crop != null && crop.end() != null && crop.start().frame() == null
+        && crop.end().frame() == null && crop.end().seconds() <= crop.start().seconds()) {
       throw new UserFacingException("Конец фрагмента должен быть позже начала");
     }
     return new LinkRequest(url, crop);
